@@ -30,9 +30,11 @@ Per cell, one plot <plotdir>/<cat>/bias_diag_<tag>_<r>[_asimov]/
              gone wrong; a shifted peak is a real bias. Under them, the
              chi2 p-values of those fits (biasStudy.py's gof_*.json): the
              fraction above 0.01 and the median
-  mu_fit     combine's mu_fit of every toy, the r range of the fits marked:
-             toys piled up at an edge had their minimum outside the range,
-             and their pull is meaningless
+  mu_fit     combine's mu_fit of every toy, on this fit's r range (mu_inj
+             +/- --r-width sigma_r, default 20; the RooFit fits here use
+             it), with how many combine fits sit at an edge of their own
+             range (the run's, +/- 30 sigma_r by default): those had their
+             minimum outside it, and their pull is meaningless
 
 and the numbers: mu_fit of this fit and of combine's fit of the same toy
 (they should agree; with combine's chi2 p for that toy), the integral of (fitted - truth background) and of
@@ -74,6 +76,7 @@ FIT_RGB = (31, 90, 180)
 BONLY_RGB = (230, 120, 0)
 SIG_RGB = (190, 190, 190)
 EDGE_FRAC = 1e-3            # mu_fit this close to the range edge: at it
+R_WIDTH = 20.0              # this fit's r range: mu_inj +/- R_WIDTH sigma_r
 
 
 # ---------------------------------------------------------------------------
@@ -294,6 +297,23 @@ def cell_gof(outdir, prefix):
     return out
 
 
+def diag_rrange(meta, key, r_inj, width):
+    """This script's r range: r_inj -/+ width * sigma_r, sigma_r the one
+    biasStudy.py found (its range is r_inj -/+ its width * sigma_r), the
+    lower edge kept at the run's if that was raised to the S+B >= 0 floor.
+    The run's own range if it was not made that way (--rrange, or no
+    usable sigma_r)."""
+    lo, hi = meta["rrange"][key]
+    run_width = (meta.get("r_width") or {}).get(key, 10.0)
+    if (meta.get("rrange_source") or {}).get(key) != "asimov":
+        return [lo, hi], "the bias run's"
+    sig = (hi - r_inj) / run_width
+    new_lo = r_inj - width * sig
+    if lo > r_inj - run_width * sig + 1e-6 * sig:     # floored
+        new_lo = max(new_lo, lo)
+    return [new_lo, r_inj + width * sig], f"#pm{width:g} #sigma_{{r}}"
+
+
 def combine_mu(outdir, prefix, seed, k):
     """Combine's mu_fit of toy k of job `seed`, or None."""
     path = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
@@ -511,14 +531,15 @@ def draw_cell(d, outbase, pdf):
 
     # --- mu_fit of the cell
     p_mu.cd()
-    lo, hi = d["rrange"]
+    lo, hi = d["rplot"]             # this fit's range; combine's is d["rrange"]
     hm = ROOT.TH1D("h_mu", ";#mu_{fit} (combine);toys", 60, lo, hi)
     hm.SetDirectory(0)
     for v in d["mus"]:
         hm.Fill(min(max(v, lo + 1e-9), hi - 1e-9))
+    outside = sum(1 for v in d["mus"] if v < lo or v > hi)
     hm.SetFillColor(ROOT.TColor.GetColor(*bs.PULL_FILL_RGB))
     hm.SetLineColor(ROOT.TColor.GetColor(*bs.PULL_LINE_RGB))
-    hm.SetMaximum(1.45 * max(hm.GetMaximum(), 1))
+    hm.SetMaximum(1.8 * max(hm.GetMaximum(), 1))   # room for the text
     axis_sizes(hm)
     hm.Draw("HIST")
     l_inj = ROOT.TLine(d["r_inj"], 0, d["r_inj"], hm.GetMaximum())
@@ -526,18 +547,24 @@ def draw_cell(d, outbase, pdf):
     l_inj.SetLineStyle(2)
     l_inj.SetLineWidth(2)
     l_inj.Draw()
-    edge = EDGE_FRAC * (hi - lo)
-    at_edge = sum(1 for v in d["mus"] if v < lo + edge or v > hi - edge)
+    clo, chi = d["rrange"]
+    edge = EDGE_FRAC * (chi - clo)
+    at_edge = sum(1 for v in d["mus"] if v < clo + edge or v > chi - edge)
     t = ROOT.TLatex()
     t.SetNDC()
     t.SetTextFont(42)
     t.SetTextSize(0.045)
-    t.DrawLatex(0.20, 0.85, f"fit range [{lo:.3g}, {hi:.3g}], "
-                            f"#mu_{{inj}} = {d['r_inj']:g} (red)")
-    t.DrawLatex(0.20, 0.79, f"at a range edge: {at_edge} / {len(d['mus'])}")
-    if d["mus"]:
-        t.DrawLatex(0.20, 0.73, "median #mu_{fit} = %.3g"
-                    % bs.median(d["mus"]))
+    t.DrawLatex(0.20, 0.85, f"this fit and the axis: [{lo:.3g}, {hi:.3g}] "
+                            f"({d['rnote']})")
+    t.DrawLatex(0.20, 0.79, f"combine: [{clo:.3g}, {chi:.3g}], at an edge "
+                            f"{at_edge} / {len(d['mus'])}")
+    lines = [f"#mu_{{inj}} = {d['r_inj']:g} (red)"
+             + (", median #mu_{fit} = %.3g" % bs.median(d["mus"])
+                if d["mus"] else "")]
+    if outside:
+        lines.append(f"off the axis (in the end bins): {outside}")
+    for k, line in enumerate(lines):
+        t.DrawLatex(0.20, 0.73 - 0.06 * k, line)
     keep += [hm, l_inj, t]
 
     c.cd()
@@ -561,7 +588,8 @@ def diagnose_tag(tag, args):
     if key not in meta.get("rrange", {}):
         print(f"\n=== {tag} === no toys at r = {args.inject:g}")
         return None
-    rrange = meta["rrange"][key]
+    rrange = meta["rrange"][key]            # the combine fits'
+    drange, rnote = diag_rrange(meta, key, args.inject, args.r_width)
     model = load_model(meta["workspace"], tag)
     names = model.names
     fits = [j for j in meta.get("fits", range(len(names)))
@@ -585,6 +613,8 @@ def diagnose_tag(tag, args):
     print(f"\n=== {tag}, r = {args.inject:g} ===")
     print(f"  workspace : {meta['workspace']}")
     print(f"  fixed     : {', '.join(model.fixed)} (at nominal)")
+    print(f"  r range   : [{drange[0]:.3g}, {drange[1]:.3g}] here, "
+          f"[{rrange[0]:.3g}, {rrange[1]:.3g}] in the combine fits")
     print(f"  plots     : {plotdir}/")
     table = {}
     for i in truths:
@@ -622,7 +652,7 @@ def diagnose_tag(tag, args):
             # S+B
             model.reset()
             model.select(j)
-            model.r.setRange(*rrange)
+            model.r.setRange(*drange)
             model.r.setVal(args.inject)
             status, mu, err, _ = fit(model, data)
             fit_sb = model.density(xs)
@@ -668,7 +698,8 @@ def diagnose_tag(tag, args):
                  "truth_s": per_bin(truth_s, NSUB, step),
                  "fit_b": per_bin(fit_b, NSUB, step), "fit_sb": fsb_bins,
                  "pulls": pulls, "mus": mus, "drop": drop, "gof": gof_all,
-                 "rrange": rrange, "text": text,
+                 "rrange": rrange, "rplot": drange, "rnote": rnote,
+                 "text": text,
                  "header": f"{tag}, #mu_{{inj}} = {args.inject:g}"}
             at_edge = draw_cell(d, os.path.join(
                 plotdir, f"{truth}__fit_{fitname}"), args.pdf)
@@ -702,6 +733,7 @@ def diagnose_tag(tag, args):
         print_expected(table, names, truths, args.threshold)
         bs.write_json(os.path.join(outdir, f"diag_asimov_{tag}_{key}.json"),
                       {"tag": tag, "r_inj": args.inject, "r_range": rrange,
+                       "r_range_here": drange,
                        "fixed_at_nominal": model.fixed, "cells": table})
     return table
 
@@ -749,6 +781,10 @@ def main():
     ap.add_argument("--asimov", action="store_true",
                     help="fit the truth's Asimov instead of a toy, and print "
                          "the matrix of expected Biases")
+    ap.add_argument("--r-width", type=float, default=R_WIDTH, metavar="N",
+                    help="this fit's r range, and the mu_fit axis: mu_inj "
+                         "+/- N sigma_r, sigma_r biasStudy.py's (default "
+                         "%g; the combine fits keep their own)" % R_WIDTH)
     ap.add_argument("--fit-bins", type=int, default=None,
                     help="bins of the observable for the fit (default: the "
                          "workspace's)")
