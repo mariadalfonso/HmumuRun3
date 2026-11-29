@@ -51,8 +51,11 @@ approximately.
 --asimov fits the truth's Asimov (expected S+B at mu_inj, nuisances
 nominal) instead of a toy: the bias the shape difference alone gives,
 without the statistical scatter. It also prints the matrix of these
-expected Biases, (mu_fit - mu_inj) / sigma_mu, and writes it to
-<outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
+expected Biases, (mu_fit - mu_inj) / sigma_mu, and those of the chi2 p of
+the S+B and the background-only fits to the Asimov (the template
+goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3: p > 1%; the
+Asimov's chi2 is the shapes' mismatch alone, with the data's errors), and
+writes them to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
 """
 
 import argparse
@@ -65,6 +68,7 @@ import ROOT
 import biasStudy as bs
 from fitlib import pdfDefinitions as pdefs
 from fitlib import style, toyGof
+from fitlib.gof import GOF_THRESHOLD
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
@@ -739,21 +743,36 @@ def diagnose_tag(tag, args):
 
 
 def print_expected(table, names, truths, threshold):
-    """The Asimov matrix: (mu_fit - mu_inj) / sigma_mu per fit and truth."""
+    """The Asimov matrices, per fit and truth: (mu_fit - mu_inj) / sigma_mu,
+    and the chi2 p of the S+B and of the background-only fit to the
+    Asimov. The Asimov has the data's event count and no scatter, so its
+    chi2 (sqrt(N) errors, the data's) is the shapes' mismatch alone: the
+    goodness of fit to the template of ATL-PHYS-PUB-2020-028, Sec. 3.3.3,
+    which asks p > 1%."""
     cols = [names[i] for i in truths]
-    print("\n  expected Bias from the Asimov of each truth "
-          "(rows: fit, columns: truth; * = above the threshold)")
-    print("  " + " " * 12 + "".join(f"{c:>11}" for c in cols))
-    for fitname, row in table.items():
-        cells = []
-        for c in cols:
-            b = row.get(c, {}).get("bias")
-            if b is None or b != b:
-                cells.append(f"{'-':>11}")
-            else:
-                cells.append(f"{b:+10.2f}" + ("*" if abs(b) >= threshold
-                                              else " "))
-        print(f"  {fitname:<12}" + "".join(cells))
+
+    def matrix(title, key, fmt, bad):
+        print(f"\n  {title}")
+        print("  " + " " * 12 + "".join(f"{c:>11}" for c in cols))
+        for fitname, row in table.items():
+            cells = []
+            for c in cols:
+                v = row.get(c, {}).get(key)
+                if v is None or v != v:
+                    cells.append(f"{'-':>11}")
+                else:
+                    cells.append(fmt % v + ("*" if bad(v) else " "))
+            print(f"  {fitname:<12}" + "".join(cells))
+
+    matrix("expected Bias from the Asimov of each truth (rows: fit, "
+           "columns: truth; * = above the threshold)", "bias", "%+10.2f",
+           lambda b: abs(b) >= threshold)
+    matrix("chi2 p of the S+B fit to the Asimov (* = below %g)"
+           % GOF_THRESHOLD, "pvalue", "%10.2g",
+           lambda p: p < GOF_THRESHOLD)
+    matrix("chi2 p of the background-only fit (r = 0) to the Asimov "
+           "(* = below %g)" % GOF_THRESHOLD, "bonly_pvalue", "%10.2g",
+           lambda p: p < GOF_THRESHOLD)
 
 
 def main():
