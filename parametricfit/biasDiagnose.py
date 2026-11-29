@@ -52,10 +52,11 @@ approximately.
 nominal) instead of a toy: the bias the shape difference alone gives,
 without the statistical scatter. It also prints the matrix of these
 expected Biases, (mu_fit - mu_inj) / sigma_mu, and those of the chi2 p of
-the S+B and the background-only fits to the Asimov (the template
-goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3: p > 1%; the
-Asimov's chi2 is the shapes' mismatch alone, with the data's errors), and
-writes them to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
+the S+B and the background-only fits to the Asimov, each two ways: the
+template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of the
+Asimov's chi2, p > 1%; the Asimov's chi2 is the shapes' mismatch alone,
+with the data's errors), and the p a typical toy would get (p of chi2 +
+ndf, stricter; the toy fits agree with it), and writes them to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
 """
 
 import argparse
@@ -715,6 +716,8 @@ def diagnose_tag(tag, args):
                 "chi2": chi2, "ndf": ndf, "pvalue": pval,
                 "bonly_status": b0_status, "bonly_chi2": b0_chi2,
                 "bonly_ndf": b0_ndf, "bonly_pvalue": b0_p,
+                "pvalue_typical": typical_p(chi2, ndf),
+                "bonly_pvalue_typical": typical_p(b0_chi2, b0_ndf),
                 "combine_mean_pull": (sum(pulls) / len(pulls)
                                       if pulls else None),
                 "combine_median_pull": bs.median(pulls) if pulls else None,
@@ -742,13 +745,27 @@ def diagnose_tag(tag, args):
     return table
 
 
+def typical_p(chi2, ndf):
+    """The chi2 p a typical toy would get, from the chi2 of a fit to the
+    Asimov: the Asimov's chi2 is the shapes' mismatch alone (the
+    noncentrality), and a toy adds its Poisson scatter, ndf on average, so
+    p(chi2 + ndf; ndf). Stricter than the p of the Asimov chi2 itself, and
+    the one the toy fits agree with."""
+    if chi2 is None or ndf is None or ndf <= 0:
+        return None
+    return ROOT.TMath.Prob(chi2 + ndf, ndf)
+
+
 def print_expected(table, names, truths, threshold):
     """The Asimov matrices, per fit and truth: (mu_fit - mu_inj) / sigma_mu,
-    and the chi2 p of the S+B and of the background-only fit to the
-    Asimov. The Asimov has the data's event count and no scatter, so its
-    chi2 (sqrt(N) errors, the data's) is the shapes' mismatch alone: the
-    goodness of fit to the template of ATL-PHYS-PUB-2020-028, Sec. 3.3.3,
-    which asks p > 1%."""
+    and for the S+B and the background-only fit to the Asimov two chi2 p:
+
+      template     p of the Asimov's own chi2: the goodness of fit to the
+                   template of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p > 1%).
+                   The Asimov has the data's event count and no scatter,
+                   so its chi2 (the data's sqrt(N) errors) is the shapes'
+                   mismatch alone; lenient (passes chi2 < ~58 at 36 ndf)
+      typical toy  typical_p: what a toy of the data's size would get"""
     cols = [names[i] for i in truths]
 
     def matrix(title, key, fmt, bad):
@@ -767,12 +784,14 @@ def print_expected(table, names, truths, threshold):
     matrix("expected Bias from the Asimov of each truth (rows: fit, "
            "columns: truth; * = above the threshold)", "bias", "%+10.2f",
            lambda b: abs(b) >= threshold)
-    matrix("chi2 p of the S+B fit to the Asimov (* = below %g)"
-           % GOF_THRESHOLD, "pvalue", "%10.2g",
-           lambda p: p < GOF_THRESHOLD)
-    matrix("chi2 p of the background-only fit (r = 0) to the Asimov "
-           "(* = below %g)" % GOF_THRESHOLD, "bonly_pvalue", "%10.2g",
-           lambda p: p < GOF_THRESHOLD)
+    for fit, key in (("S+B fit", "pvalue"),
+                     ("background-only fit (r = 0)", "bonly_pvalue")):
+        matrix(f"chi2 p of the {fit} to the Asimov, template (ATLAS "
+               f"note; * = below {GOF_THRESHOLD:g})", key, "%10.2g",
+               lambda p: p < GOF_THRESHOLD)
+        matrix(f"chi2 p of the {fit}, typical toy (p of chi2 + ndf; "
+               f"* = below {GOF_THRESHOLD:g})", key + "_typical", "%10.2g",
+               lambda p: p < GOF_THRESHOLD)
 
 
 def main():
