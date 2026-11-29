@@ -126,10 +126,13 @@ from concurrent.futures import ThreadPoolExecutor
 import ROOT
 
 from fitlib import pdfDefinitions as pdefs
-from fitlib import config, corePdf, style, toyGof
+from fitlib import config, corePdf, fewz, style, toyGof
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
+# the FEWZ pdfs' RooBinIntegrator warns each time it is built (expected,
+# see fitlib/fewz.py); biasDiagnose.py gets this through its import
+fewz.quiet_bin_integrator()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FITS_DIR = os.path.normpath(os.path.join(HERE, "..", "analysis", "FITS"))
