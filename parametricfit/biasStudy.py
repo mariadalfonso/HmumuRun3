@@ -46,10 +46,11 @@ Each toy fit also has a goodness of fit (fitlib/toyGof.py): Combine
 tracks every floating parameter of the fit (--trackParameters), and right
 after the fit the S+B expectation at its best point is compared with the
 toy, a binned chi2 as bkgFit.py's (1 GeV bins, sparse ones merged) over
-the full window, ndf = bins - (free parameters + r). The report gives per
-cell the fraction of toys with p > 0.01 and their median p, next to the
-Bias: a cell whose toys the fit cannot describe (the data would have told
-the two shapes apart) reads low. The fits do it themselves; --only gof
+the full window, ndf = bins - (free parameters + r). The report prints
+per cell the fraction of toys with p > 0.01 and their median p, under the
+Bias matrix (not in the matrix plots; biasDiagnose.py shows them per
+cell): a cell whose toys the fit cannot describe (the data would have
+told the two shapes apart) reads low. The fits do it themselves; --only gof
 redoes it from the fit files (both in the Combine container).
 
 --mode core: the Run 2 note's core-PDF test (Sec. 6.4.2)
@@ -1494,12 +1495,10 @@ def plot_matrix(summary, outbase, pdf):
     truths, fits = summary["truths"], summary["fits"]
     thr, metric = summary["threshold"], summary["metric"]
     nx, ny = len(truths), len(fits)
-    with_gof = any(summary["matrix"][f][t].get("gof", {}).get("n")
-                   for f in fits for t in truths)
-    cw, ch = 64, (40 if with_gof else 30)            # cell, pixels
+    cw, ch = 64, 30                                  # cell, pixels
     # from the top, in pixels: the CMS label (to 30), the title, the
     # column heads, the matrix
-    title_y, head_y = 40, (86 if with_gof else 68)
+    title_y, head_y = 40, 68
     left, right, top, bottom = 120, 210, head_y + 14, 104
     w, h = left + right + cw * nx, top + bottom + ch * ny
     style.setup_style()
@@ -1529,11 +1528,6 @@ def plot_matrix(summary, outbase, pdf):
     txt.SetTextFont(43)
     txt.SetTextSize(13)
     txt.SetTextAlign(22)
-    gtxt = ROOT.TLatex()            # the toys' goodness of fit, under it
-    gtxt.SetTextFont(43)
-    gtxt.SetTextSize(10)
-    gtxt.SetTextAlign(22)
-    gtxt.SetTextColor(ROOT.kGray + 2)
     for k, f in enumerate(fits):
         y = ny - k - 1
         for i, t in enumerate(truths):
@@ -1543,13 +1537,8 @@ def plot_matrix(summary, outbase, pdf):
                              bad_col if "bias" in s else ROOT.kWhite)
             box.Draw()
             keep.append(box)
-            txt.DrawLatex(i + 0.5, y + (0.62 if with_gof else 0.5),
+            txt.DrawLatex(i + 0.5, y + 0.5,
                           "%+.2f" % s["bias"] if "bias" in s else "-")
-            g = s.get("gof", {})
-            if g.get("n"):
-                gtxt.DrawLatex(i + 0.5, y + 0.27,
-                               "p>%g: %.0f%%" % (g["threshold"],
-                                                 100 * g["frac_pass"]))
     frame.Draw("AXIS same")
 
     # per fit function, right of the matrix
@@ -1587,16 +1576,6 @@ def plot_matrix(summary, outbase, pdf):
     lat.DrawLatex(c.GetLeftMargin(), 1 - title_y / float(h),
                   f"{summary['tag']}, #mu_{{inj}} = {summary['r_inj']:g}: "
                   f"{metric} Bias, red where |Bias| #geq {thr:g}")
-    if with_gof:
-        gthr = next(summary["matrix"][f][t]["gof"]["threshold"]
-                    for f in fits for t in truths
-                    if summary["matrix"][f][t].get("gof", {}).get("n"))
-        lat.SetTextSize(12)
-        lat.SetTextColor(ROOT.kGray + 2)
-        lat.DrawLatex(c.GetLeftMargin(), 1 - 64.0 / h,
-                      "under it, the toys whose fit has #chi^{2} p > %g"
-                      % gthr)
-        lat.SetTextColor(ROOT.kBlack)
     # axis titles by hand: pixel-font title offsets do not scale
     lat.SetTextSize(14)
     lat.SetTextColor(ROOT.kGray + 2)
@@ -1606,7 +1585,7 @@ def plot_matrix(summary, outbase, pdf):
     lat.SetTextAlign(32)
     lat.DrawLatex(c.GetLeftMargin() - 8.0 / w, 1 - head_y / float(h),
                   "fitted with")
-    keep += [txt, gtxt, col, lat,
+    keep += [txt, col, lat,
              draw_label_px(w, h, left, w - 10.0,
                            "toys (%.1f TeV)" % style.SQRT_S_TEV)]
     save(c, outbase, pdf)

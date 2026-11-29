@@ -27,13 +27,15 @@ Per cell, one plot <plotdir>/<cat>/bias_diag_<tag>_<r>[_asimov]/
              under the peak, mu_fit moves to make up for it
   pulls      the Bias of every toy fit of the cell (combine's), with its
              mean and median: a few huge pulls (mean >> median) are fits
-             gone wrong; a shifted peak is a real bias
+             gone wrong; a shifted peak is a real bias. Under them, the
+             chi2 p-values of those fits (biasStudy.py's gof_*.json): the
+             fraction above 0.01 and the median
   mu_fit     combine's mu_fit of every toy, the r range of the fits marked:
              toys piled up at an edge had their minimum outside the range,
              and their pull is meaningless
 
 and the numbers: mu_fit of this fit and of combine's fit of the same toy
-(they should agree), the integral of (fitted - truth background) and of
+(they should agree; with combine's chi2 p for that toy), the integral of (fitted - truth background) and of
 the injected signal over 120-130 GeV, and the binned chi2 and p-value of
 both fits (toyGof.chi2_pvalue: 1 GeV bins merged as bkgFit.py does, ndf
 = merged bins - floating parameters, r among them only for S+B).
@@ -278,6 +280,18 @@ def cell_results(outdir, prefix, r_inj, rrange, requested):
     return pulls, mus, drop, len(files)
 
 
+def cell_gof(outdir, prefix):
+    """The chi2 p-values of the cell's combine toy fits (biasStudy.py's
+    gof_<fit stem>.json): {seed: {iToy: p}}, empty if there are none."""
+    out = {}
+    for path in sorted(glob.glob(os.path.join(outdir,
+                                              f"gof_{prefix}_s*.json"))):
+        seed = int(path[:-len(".json")].rsplit("_s", 1)[1])
+        toys = bs.read_json(path).get("toys", {})
+        out[seed] = {int(k): v[2] for k, v in toys.items()}
+    return out
+
+
 def combine_mu(outdir, prefix, seed, k):
     """Combine's mu_fit of toy k of job `seed`, or None."""
     path = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
@@ -463,7 +477,7 @@ def draw_cell(d, outbase, pdf):
             hp.Fill(p)
         hp.SetFillColor(ROOT.TColor.GetColor(*bs.PULL_FILL_RGB))
         hp.SetLineColor(ROOT.TColor.GetColor(*bs.PULL_LINE_RGB))
-        hp.SetMaximum(1.45 * hp.GetMaximum())
+        hp.SetMaximum(1.8 * hp.GetMaximum())     # room for the text
         axis_sizes(hp)
         hp.Draw("HIST")
         keep.append(hp)
@@ -475,6 +489,11 @@ def draw_cell(d, outbase, pdf):
         dropped = ", ".join(f"{k} {v}" for k, v in d["drop"].items() if v)
         if dropped:
             lines.append(f"dropped: {dropped}")
+        g = d["gof"]
+        lines.append("#chi^{2} p > %g: %.0f%% of %d, median p %.2g"
+                     % (g["threshold"], 100 * g["frac_pass"], g["n"],
+                        g["median_p"]) if g.get("n") else
+                     "#chi^{2} p: none (no gof_*.json)")
         t = ROOT.TLatex()
         t.SetNDC()
         t.SetTextFont(42)
@@ -612,6 +631,11 @@ def diagnose_tag(tag, args):
                                                        args.toy)
             pulls, mus, drop, nfiles = cell_results(
                 outdir, prefix, args.inject, rrange, meta.get("ntoys", {}))
+            gof = cell_gof(outdir, prefix)
+            gof_all = toyGof.summarize_p(
+                [p for toys in gof.values() for p in toys.values()])
+            cp = (None if args.asimov else
+                  gof.get(seed, {}).get(args.toy))
             fsb_bins = per_bin(fit_sb, NSUB, step)
             # the chi2 biasStudy.py's toy goodness of fit uses (toyGof):
             # bins merged as bkgFit.py does, the free parameters and r
@@ -622,7 +646,8 @@ def diagnose_tag(tag, args):
             text = [
                 "#mu_{fit} = %.3f #pm %.3f (status %d)" % (mu, err, status),
                 ("" if cmu is None else
-                 "combine, same toy: #mu_{fit} = %.3f" % cmu),
+                 "combine, same toy: #mu_{fit} = %.3f" % cmu
+                 + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
                 "B_{fit} - B_{truth} in %s: %+.0f events" % (win, db_win),
                 "S(#mu_{inj}) in %s: %.0f events" % (win, s_win),
                 "S+B: #chi^{2} / ndf = %.0f / %d, p = %.2g" % (
@@ -640,7 +665,7 @@ def diagnose_tag(tag, args):
                  "truth_b": per_bin(truth_b, NSUB, step),
                  "truth_s": per_bin(truth_s, NSUB, step),
                  "fit_b": per_bin(fit_b, NSUB, step), "fit_sb": fsb_bins,
-                 "pulls": pulls, "mus": mus, "drop": drop,
+                 "pulls": pulls, "mus": mus, "drop": drop, "gof": gof_all,
                  "rrange": rrange, "text": text,
                  "header": f"{tag}, #mu_{{inj}} = {args.inject:g}"}
             at_edge = draw_cell(d, os.path.join(
@@ -656,7 +681,8 @@ def diagnose_tag(tag, args):
                 "combine_mean_pull": (sum(pulls) / len(pulls)
                                       if pulls else None),
                 "combine_median_pull": bs.median(pulls) if pulls else None,
-                "combine_at_r_edge": at_edge, "combine_toys": len(mus)}
+                "combine_at_r_edge": at_edge, "combine_toys": len(mus),
+                "combine_chi2_p": cp, "combine_gof": gof_all}
             print(f"  {truth:>10} <- {fitname:<10} mu {mu:+8.3f} +- "
                   f"{err:6.3f}"
                   + ("" if cmu is None else f" (combine {cmu:+8.3f})")
@@ -666,7 +692,10 @@ def diagnose_tag(tag, args):
                   + ("%+7.2f median %+6.2f" % (
                       sum(pulls) / len(pulls), bs.median(pulls))
                      if pulls else "   -")
-                  + f"  at r edge {at_edge}/{len(mus)}")
+                  + f"  at r edge {at_edge}/{len(mus)}"
+                  + ("  combine p>%g: %.0f%%" % (gof_all["threshold"],
+                                                100 * gof_all["frac_pass"])
+                     if gof_all.get("n") else ""))
     if args.asimov and table:
         print_expected(table, names, truths, args.threshold)
         bs.write_json(os.path.join(outdir, f"diag_asimov_{tag}_{key}.json"),
