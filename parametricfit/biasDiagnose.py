@@ -216,16 +216,18 @@ def fit(model, data):
 
 def fit_bonly(model, data):
     """Background-only fit of the current function to data over the full
-    range: r fixed at 0, everything else as in fit(). Returns the status;
-    r is floating again afterwards."""
+    range: r fixed at 0, everything else as in fit(). Returns the status
+    and the number of parameters it floated (r not among them); r is
+    floating again afterwards."""
     r = model.r
     const = r.isConstant()
     r.setRange(min(r.getMin(), 0.0), max(r.getMax(), 0.0))
     r.setVal(0.0)
     r.setConstant(True)
     status = fit(model, data)[0]
+    npar = free_params(model)
     r.setConstant(const)
-    return status
+    return status, npar
 
 
 def free_params(model):
@@ -613,10 +615,10 @@ def diagnose_tag(tag, args):
             # counts the free parameters, r not among them
             model.reset()
             model.select(j)
-            b0_status = fit_bonly(model, data)
+            b0_status, b0_npar = fit_bonly(model, data)
             fit_b0 = model.density(xs)
             b0_chi2, b0_ndf, b0_p = toyGof.chi2_pvalue(
-                h, per_bin(fit_b0, NSUB, step), free_params(model))
+                h, per_bin(fit_b0, NSUB, step), b0_npar)
             # S+B
             model.reset()
             model.select(j)
