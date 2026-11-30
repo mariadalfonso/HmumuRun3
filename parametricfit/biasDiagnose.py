@@ -57,6 +57,10 @@ template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of the
 Asimov's chi2, p > 1%; the Asimov's chi2 is the shapes' mismatch alone,
 with the data's errors), and the p a typical toy would get (p of chi2 +
 ndf, stricter; the toy fits agree with it), and writes them to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
+Its plots leave the Asimov's chi2 p out (the template p is ~1 for any
+shape the data cannot tell apart, however biased): they give only the
+chi2 p of combine's S+B fits to the toys, their median and the fraction
+above 1%; no B-only line, as combine fits no background-only toys.
 """
 
 import argparse
@@ -680,6 +684,25 @@ def diagnose_tag(tag, args):
             chi2, ndf, pval = toyGof.chi2_pvalue(h, fsb_bins,
                                                  free_params(model))
             win = "%g-%g GeV" % WINDOW
+            b0_flag = "" if b0_status == 0 else f" (status {b0_status})"
+            if args.asimov:
+                # only the S+B fits to the toys: not the Asimov's own chi2
+                # p (the template p, ~1 for any shape the data cannot tell
+                # apart), and no B-only line (combine fits no B-only toys)
+                p_sb, p_b0 = typical_p(chi2, ndf), typical_p(b0_chi2, b0_ndf)
+                gof_lines = [
+                    "S+B: #chi^{2} p %.2g (toy median), %.0f%% > %g"
+                    % (gof_all["median_p"], 100 * gof_all["frac_pass"],
+                       gof_all["threshold"])
+                    if gof_all.get("n") else
+                    "S+B: #chi^{2} p of the toys: no toy fits"]
+            else:
+                p_sb, p_b0 = pval, b0_p
+                gof_lines = [
+                    "S+B: #chi^{2} / ndf = %.0f / %d, p = %.2g" % (
+                        chi2, max(ndf, 1), pval),
+                    "B only: #chi^{2} / ndf = %.0f / %d, p = %.2g%s" % (
+                        b0_chi2, max(b0_ndf, 1), b0_p, b0_flag)]
             text = [
                 "#mu_{fit} = %.3f #pm %.3f (status %d)" % (mu, err, status),
                 ("" if cmu is None else
@@ -687,12 +710,7 @@ def diagnose_tag(tag, args):
                  + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
                 "B_{fit} - B_{truth} in %s: %+.0f events" % (win, db_win),
                 "S(#mu_{inj}) in %s: %.0f events" % (win, s_win),
-                "S+B: #chi^{2} / ndf = %.0f / %d, p = %.2g" % (
-                    chi2, max(ndf, 1), pval),
-                "B only: #chi^{2} / ndf = %.0f / %d, p = %.2g%s" % (
-                    b0_chi2, max(b0_ndf, 1), b0_p,
-                    "" if b0_status == 0 else f" (status {b0_status})"),
-            ]
+            ] + gof_lines
             text = [t for t in text if t]
             d = {"edges": edges, "centers": centers, "xs": xs,
                  "data": h.Clone(f"h_{i}_{j}"), "data_label": data_label,
@@ -727,7 +745,8 @@ def diagnose_tag(tag, args):
                   f"{err:6.3f}"
                   + ("" if cmu is None else f" (combine {cmu:+8.3f})")
                   + f"  dB(window) {db_win:+9.0f}  S {s_win:7.0f}"
-                  + f"  p S+B {pval:.2g} B-only {b0_p:.2g}"
+                  + f"  p{' (typical toy)' if args.asimov else ''} "
+                    f"S+B {p_sb:.2g} B-only {p_b0:.2g}"
                   + f"  combine pulls: mean "
                   + ("%+7.2f median %+6.2f" % (
                       sum(pulls) / len(pulls), bs.median(pulls))
