@@ -395,8 +395,10 @@ members the envelope chooses from, so an order can differ between bins.
 `--fixed-bern-order` gives each Bernstein family (FEWZ × Bern, Landau ×
 Bern, …) one order in every bin instead: its highest F-test pick over the
 bins of `-b` that converged and passes the goodness of fit in every bin.
-`--bern-order FAMILY=N` fixes that family at N in every bin (e.g.
-`--bern-order fewzbern=3 landbern=2`).
+`--order FAMILY=N` (alias `--bern-order`) fixes that family at N in every
+bin, for any family with several orders: the Bernstein ones,
+`exponential`, `power`, `bwzredux` (e.g. `--order fewzbern=4
+exponential=3 power=3`).
 
 **`biasStudy.py`**
 - `-c`, `-b`, `-y`.

@@ -29,9 +29,10 @@ bin to bin. Every file name gets _families
 cards stay as they are. --fixed-bern-order gives each Bernstein family
 (FEWZ x Bern, Landau x Bern, ...) ONE order in every bin instead: the
 highest of its F-test picks over the bins of -b that converged and passes
-the goodness of fit in every bin. --bern-order FAMILY=N fixes that
-family at order N in every bin (a bin where that order fails the goodness
-of fit leaves the family out).
+the goodness of fit in every bin. --order FAMILY=N (alias --bern-order)
+fixes that family at order N in every bin, for any family with several
+orders: the Bernstein ones, exponential, power, bwzredux (a bin where
+that order fails the goodness of fit leaves the family out).
 
 --members families --lowest-order takes instead, in each bin, every
 family's LOWEST order that passes the goodness of fit (the order the
@@ -119,9 +120,11 @@ def run(cmd, args, cwd=HERE, stdout=None):
 # ---------------------------------------------------------------------------
 
 def bern_orders(args):
-    """{family: order} for --members families: the Bernstein families
-    given ONE order in every bin. --bern-order FAMILY=N fixes that family
-    at N; --fixed-bern-order fixes every other one at its highest F-test
+    """{family: order} for --members families: families given ONE order
+    in every bin. --order FAMILY=N fixes that family at N (any family
+    with more than one order: the Bernstein ones, exponential, power,
+    bwzredux); --fixed-bern-order fixes every other Bernstein family at
+    its highest F-test
     pick over the bins that converged and passes the goodness of fit in
     every bin that has the family (else the highest order that does). A
     family left out keeps each bin's own F-test pick (the default). An
@@ -138,19 +141,25 @@ def bern_orders(args):
         gof = rec["provenance"].get("gof_threshold", 0.0)
         return c is not None and c.get("pvalue", 1.0) > gof
 
+    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
     fixed = {}
-    for it in args.bern_order:
+    for it in args.order:
         fam, _, n = it.partition("=")
-        if fam not in pdefs.bern_families() or not n.isdigit():
-            raise SystemExit(f"--bern-order {it}: want FAMILY=N, FAMILY "
-                             f"one of {', '.join(pdefs.bern_families())}")
+        if fam not in orderable or not n.isdigit():
+            raise SystemExit(f"--order {it}: want FAMILY=N, FAMILY one of "
+                             f"{', '.join(orderable)}")
+        try:
+            pdefs.family_member(fam, int(n))
+        except ValueError as exc:
+            raise SystemExit(f"--order {it}: {exc}")
         fixed[fam] = int(n)
     out = {}
-    for fam in pdefs.bern_families():
+    for fam in pdefs.bern_families() + [f for f in fixed
+                                        if f not in pdefs.bern_families()]:
         have = [r for r in recs if fam in r["family_choice"]]
         picks = [pdefs.member_order(r["family_choice"][fam]) for r in have]
         if fam in fixed:
-            out[fam], how = fixed[fam], "--bern-order"
+            out[fam], how = fixed[fam], "--order"
         elif not have:
             continue
         elif not args.fixed_bern_order:
@@ -418,11 +427,12 @@ def main():
                          "biasStudy.py --mode single; or the core-PDF of "
                          "corePdfFit.py, as *_core files, the bins sharing "
                          "the core and its index")
-    ap.add_argument("--bern-order", nargs="+", default=[],
-                    metavar="FAMILY=N",
-                    help="with --members families: the order of a "
-                         "Bernstein family in every bin, e.g. fewzbern=3 "
-                         "(default: each bin's own F-test pick)")
+    ap.add_argument("--order", "--bern-order", dest="order", nargs="+",
+                    default=[], metavar="FAMILY=N",
+                    help="with --members families: the order of a family "
+                         "in every bin, e.g. fewzbern=4 exponential=3 "
+                         "power=3 (any family with several orders; "
+                         "default: each bin's own F-test pick)")
     ap.add_argument("--fixed-bern-order", action="store_true",
                     help="with --members families: every Bernstein family "
                          "at ONE order in every bin, its highest F-test "
@@ -436,13 +446,13 @@ def main():
     ap.add_argument("--dry-run", action="store_true",
                     help="print the commands, run nothing")
     args = ap.parse_args()
-    if (args.bern_order or args.fixed_bern_order) \
+    if (args.order or args.fixed_bern_order) \
             and args.members != "families":
-        ap.error("--bern-order / --fixed-bern-order need --members families")
+        ap.error("--order / --fixed-bern-order need --members families")
     if args.lowest_order and (args.members != "families"
-                              or args.bern_order or args.fixed_bern_order):
+                              or args.order or args.fixed_bern_order):
         ap.error("--lowest-order needs --members families, and no "
-                 "--bern-order / --fixed-bern-order")
+                 "--order / --fixed-bern-order")
 
     args.wsdir = os.path.abspath(os.path.join(
         HERE, args.wsdir or config.default_wsdir(args.year)))
