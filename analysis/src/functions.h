@@ -848,7 +848,7 @@ enum class MuonPairMode {
   LeadingPt
 };
 
-stdVec_i getMuonIndices(const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& charges, const Vec_f& ptErrs, const std::string mode, const Vec_f& mts, MuonPairMode modePair){
+stdVec_i getMuonIndices(const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& charges, const Vec_f& ptErrs, const std::string & mode, const Vec_f& mts, MuonPairMode modePair){
 
   stdVec_i idx_(2, -1);
 
