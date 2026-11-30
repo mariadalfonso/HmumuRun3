@@ -131,7 +131,7 @@ MEMBERS_SUFFIX = {"envelope": "", "families": "_families", "core": "_core"}
 
 def bkg_members(rec, members, orders=None, source="", lowest=False):
     """The multipdf members, in pdfindex order. "envelope": bkgFit.py's
-    envelope, best first. "families": one member per family, the envelope's
+    envelope, best first (one function after bkgFit.py --single). "families": one member per family, the envelope's
     first (in its order), then any other family's F-test pick (JSONs from
     before bkgFit.py applied the goodness of fit in the F-test), lowest
     penalised NLL first. orders {family: N} replaces a family's pick by its
@@ -139,9 +139,11 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
     not converge) drops its family here. lowest: each family's lowest order
     that converged and passes the goodness of fit, instead of its pick."""
     pdefs.check_member_names(rec["candidates"], source)
-    env = list(rec["envelope"])
     if members == "envelope":
-        return env
+        return list(rec["envelope"])
+    # every family's pick, best first: the envelope, or what it would be
+    # without bkgFit.py --single (whose envelope is its one function)
+    env = list(rec.get("family_picks", rec["envelope"]))
     cand = rec["candidates"]
     gof = rec["provenance"].get("gof_threshold", 0.0)
     choice = dict(rec["family_choice"])

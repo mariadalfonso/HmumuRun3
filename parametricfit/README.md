@@ -365,6 +365,13 @@ The significance scales less than √L between 2024 and Run 3; still to check.
   output, `mcexp`/`mcpow`/`mcdy`.
 - `--candidates`: fit exactly these members instead.
 - `--strict-status`: Minuit status 0 only (default 0 or 1).
+- `--single [MODEL]`: one function instead of the envelope, the best fit
+  or `MODEL`, as the single-function bias test (`biasStudy.py --mode
+  single`) fits. The JSON's `envelope` becomes `[MODEL]`, so the limit
+  workspace gets a one-member multipdf; `family_choice` and
+  `family_picks` keep every family's pick, so the `--members families`
+  cards and the bias study are unchanged. It overwrites the envelope
+  JSON in `--wsdir`.
 - `--mc-core`, `--no-mc-core` (with `--extra-models`), `--bins-per-gev`.
 
 **`corePdfFit.py`**

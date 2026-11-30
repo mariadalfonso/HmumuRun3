@@ -42,6 +42,17 @@ Model selection
 Everything that survives goes into the RooMultiPdf envelope, which covers
 the ignorance about the shape.
 
+--single [MODEL] uses ONE function instead of the envelope: the
+best-fitting pick (pdfindex 0), or MODEL. That is what the
+single-function bias test (biasStudy.py --mode single) tests, so the
+limit then matches the bias test; its spurious signal is the modelling
+uncertainty the envelope would otherwise cover. The F-test and the
+family picks are unchanged (family_choice in the JSON, so the
+--members families cards and the bias study keep every truth); only the
+envelope written to the JSON becomes [MODEL], and makeWorkspaces.py
+builds a one-member multipdf from it. It overwrites the envelope JSON in
+--wsdir: rerun without --single to go back, or give it its own --wsdir.
+
 Outputs
 -------
 This script performs fits, but it does not write the Combine workspace.
@@ -76,6 +87,10 @@ Usage
     python buildWorkspace.py -c ggHcat -y Run3 -b incl
 
     python bkgFit.py -c ggHcat -y Run3 -b ""    # VBFcat__Run3 style
+
+    # one function, no envelope: the best fit, or the one named
+    python bkgFit.py -c ggHcat -y Run3 -b bdt2 --single
+    python bkgFit.py -c ggHcat -y Run3 -b bdt2 --single bwzredux2
 """
 
 import argparse
@@ -427,7 +442,8 @@ def ftest(fits, family, failed=None, gof_ok=None):
 # ---------------------------------------------------------------------------
 
 def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
-                  sb_range, save_pdf, nbins, n_sb, labels=None):
+                  sb_range, save_pdf, nbins, n_sb, labels=None,
+                  best_tag="best"):
     """Data with the SR suppressed, every envelope member drawn across the
     full range, and a ratio panel against the best-fit model.
 
@@ -572,7 +588,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     for nm in envelope:
         leg.AddEntry(frame.getCurve(nm),
                      labels.get(nm, pdefs.model_label(nm))
-                     + ("  (best)" if nm == best else ""), "l")
+                     + (f"  ({best_tag})" if nm == best else ""), "l")
     leg.Draw()
     keep.append(leg)
     keep.append(style.cms_label(pad1, year, full_year=True))
@@ -640,6 +656,12 @@ def main():
                          "positive-definite)")
     ap.add_argument("--plotdir", default=None,
                     help="default ~/public_html/HmumuFits/bkg_fits")
+    ap.add_argument("--single", nargs="?", const="best", default=None,
+                    metavar="MODEL",
+                    help="one function instead of the envelope: the best "
+                         "fit (lowest penalised NLL), or MODEL (a fitted "
+                         "candidate passing the GOF, normally one of the "
+                         "family picks the single-function bias test used)")
     ap.add_argument("--pdf", action="store_true")
     ap.add_argument("--bins-per-gev", type=float, default=None)
     args = ap.parse_args()
@@ -819,6 +841,26 @@ def main():
     best = envelope[0]
     print(f"\nenvelope : {', '.join(envelope)}   (best fit: {best})")
 
+    # ---- --single: one function instead of the envelope ----------------
+    picks = envelope                # every family's pick, best first
+    if args.single:
+        best = picks[0] if args.single == "best" else args.single
+        if best not in fits:
+            raise SystemExit(f"--single {best}: not fitted"
+                             + (f" (status {failed[best]['status']})"
+                                if best in failed else
+                                f"; fitted: {', '.join(fits)}"))
+        if not gof_ok(best):
+            raise SystemExit(f"--single {best}: GOF p = "
+                             f"{fits[best]['pvalue']:.4f} <= {GOF_THRESHOLD}")
+        if best not in picks:
+            print(f"  !! --single {best} is not a family pick "
+                  f"({', '.join(picks)}): the single-function bias test "
+                  f"did not fit with it")
+        envelope = [best]
+        print(f"single   : {best}   (--single; no envelope, the multipdf "
+              f"gets this one member)")
+
     # ---- normalisation, extrapolated -----------------------------------
     # The fit only saw the sideband, so the full-range yield is the
     # observed sideband count divided by the fraction of the PDF that lies
@@ -826,23 +868,32 @@ def main():
     # blinding, and not the sideband count, which would be too low.
     f_sb = fits[best]["sb_fraction"]
     norm_val = full_yield(n_sb, fits[best])
-    spread = [full_yield(n_sb, fits[nm]) for nm in envelope
+    spread = [full_yield(n_sb, fits[nm]) for nm in picks
               if fits[nm]["sb_fraction"] > 0]
     print(f"\nnorm     : {norm_val:.1f} from {best} "
           f"(sideband {n_sb:.0f} / f_sb {f_sb:.4f})")
     if len(spread) > 1:
-        print(f"           envelope spread {min(spread):.1f} - "
-              f"{max(spread):.1f}  "
+        print(f"           {'family-pick' if args.single else 'envelope'}"
+              f" spread {min(spread):.1f} - {max(spread):.1f}  "
               f"({100 * (max(spread) - min(spread)) / norm_val:.1f} %)")
-        print("           this spread is the extrapolation uncertainty; "
-              "Combine\n           profiles it through the floating norm "
-              "and pdfindex")
+        if args.single:
+            print("           with --single, Combine floats the norm of "
+                  "one function;\n           the shape part of this "
+                  "spread is the bias test's to cover")
+        else:
+            print("           this spread is the extrapolation uncertainty; "
+                  "Combine\n           profiles it through the floating "
+                  "norm and pdfindex")
 
     # ---- plots ---------------------------------------------------------
     plotdir = os.path.join(args.plotdir, args.category)
     outbase = os.path.join(plotdir, f"bkg_{tag}")
-    plot_envelope(x, data, fits, envelope, best, label, outbase,
-                  args.year, sb_range, args.pdf, nbins, n_sb)
+    # with --single: the one used first (solid, the ratio's reference, in
+    # the colour of its line at 1), then the other family picks dashed
+    plot_envelope(x, data, fits, [best] + [n for n in picks if n != best],
+                  best, label, outbase,
+                  args.year, sb_range, args.pdf, nbins, n_sb,
+                  best_tag="used" if args.single else "best")
 
     # ---- data, for makeWorkspaces.py -----------------------------------
     # A plain TH1D, which every ROOT version reads; a RooDataHist written
@@ -871,6 +922,7 @@ def main():
             "bernstein_coefficients": pdefs.BERN_COEFFICIENTS,
             "landau_width": pdefs.agnostic.S_FIXED,
             "model_set": model_set,
+            "background_model": "single" if args.single else "envelope",
             "observable": x.GetName(), "data_file": os.path.basename(datafile),
         },
         "data": {"n_full": n_full, "n_sideband": n_sb,
@@ -882,6 +934,8 @@ def main():
         "ftest": ftests,
         "family_choice": chosen,
         "envelope": envelope,
+        # every family's pick, best first: the envelope without --single
+        "family_picks": picks,
         "rejected_by_gof": rejected,
         "best": best,
         # the frozen cores the mc* candidates were built on, so that
