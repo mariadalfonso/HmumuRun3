@@ -36,7 +36,8 @@ Per cell, one plot <plotdir>/<cat>/bias_diag_<tag>_<r>[_asimov]/
              range (the run's, +/- 30 sigma_r by default): those had their
              minimum outside it, and their pull is meaningless
 
-and the numbers: mu_fit of this fit and of combine's fit of the same toy
+and the numbers: mu_fit of this fit, with its MINOS errors and the Bias
+they give (the error facing mu_inj), and of combine's fit of the same toy
 (they should agree; with combine's chi2 p for that toy), the integral of (fitted - truth background) and of
 the injected signal over 120-130 GeV, and the binned chi2 and p-value of
 both fits (toyGof.chi2_pvalue: 1 GeV bins merged as bkgFit.py does, ndf
@@ -51,7 +52,12 @@ approximately.
 --asimov fits the truth's Asimov (expected S+B at mu_inj, nuisances
 nominal) instead of a toy: the bias the shape difference alone gives,
 without the statistical scatter. It also prints the matrix of these
-expected Biases, (mu_fit - mu_inj) / sigma_mu, and those of the chi2 p of
+expected Biases, (mu_fit - mu_inj) / sigma_mu, sigma_mu the MINOS error
+on the side facing mu_inj (the upper one if mu_fit < mu_inj, else the
+lower), as the toys' pulls take it from combine's fits: Hesse's symmetric
+error differs from it where the likelihood in mu is asymmetric (the Hesse
+Biases are printed too, and the Hesse error is used, with a warning, where
+MINOS finds no crossing on that side). Then the matrices of the chi2 p of
 the S+B and the background-only fits to the Asimov, each two ways: the
 template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of the
 Asimov's chi2, p > 1%; the Asimov's chi2 is the shapes' mismatch alone,
@@ -209,9 +215,12 @@ def asimov(model):
                                     ROOT.RooFit.ExpectedData())
 
 
-def fit(model, data):
+def fit(model, data, minos=False):
     """S+B fit of the current function to data. Returns (status, mu,
-    error on mu, min NLL)."""
+    Hesse error on mu, min NLL, MINOS errors (lo, hi) on mu). The MINOS
+    errors are the likelihood crossings, 2 Delta NLL = 1 with the other
+    parameters profiled, lo <= 0 <= hi: run only with minos=True (else
+    None, None), and None for a side MINOS did not find."""
     nll = model.add.createNLL(data, ROOT.RooFit.Extended(True),
                               ROOT.RooFit.Offset(True))
     m = ROOT.RooMinimizer(nll)
@@ -222,8 +231,34 @@ def fit(model, data):
     m.minimize("Minuit2", "Migrad")
     m.minimize("Minuit2", "Migrad")
     m.hesse()
+    hesse = model.r.getError()
+    lo = hi = None
+    if minos:
+        m.minos(ROOT.RooArgSet(model.r))
+        if model.r.hasAsymError():
+            lo, hi = model.r.getErrorLo(), model.r.getErrorHi()
+            lo = lo if lo < 0 else None
+            hi = hi if hi > 0 else None
     res = m.save()
-    return res.status(), model.r.getVal(), model.r.getError(), res.minNll()
+    return (res.status(), model.r.getVal(), hesse, res.minNll(), (lo, hi))
+
+
+def side_error(mu, r_inj, minos_err, rrange):
+    """The error on mu on the side facing r_inj, as biasStudy.py takes it
+    from combine's fits: the upper MINOS error if mu < r_inj, else the
+    lower one. None if MINOS found no crossing on that side, or found it
+    at an edge of the r range (the minimum of the likelihood on that side
+    is outside it). Returns (sigma, side)."""
+    side = "hi" if mu < r_inj else "lo"
+    lo, hi = minos_err
+    e = hi if side == "hi" else lo
+    if e is None:
+        return None, side
+    edge = EDGE_FRAC * (rrange[1] - rrange[0])
+    bound = mu + e
+    if bound > rrange[1] - edge or bound < rrange[0] + edge:
+        return None, side
+    return abs(e), side
 
 
 def fit_bonly(model, data):
@@ -663,7 +698,15 @@ def diagnose_tag(tag, args):
             model.select(j)
             model.r.setRange(*drange)
             model.r.setVal(args.inject)
-            status, mu, err, _ = fit(model, data)
+            status, mu, err, _, merr = fit(model, data, minos=True)
+            # the Bias's sigma_mu: the MINOS error facing mu_inj, as the
+            # toys' pulls take it (Hesse only if MINOS found no crossing)
+            sig, side = side_error(mu, args.inject, merr, drange)
+            sig_src = "minos_" + side
+            if sig is None:
+                sig, sig_src = err, "hesse"
+                print(f"  !! {names[i]} <- {fitname}: no MINOS crossing on "
+                      f"the {side} side; the Bias uses the Hesse error")
             fit_sb = model.density(xs)
             fit_b = model.density(xs, True)
             db_win = (window_integral(xs, fit_b, step)
@@ -703,8 +746,14 @@ def diagnose_tag(tag, args):
                         chi2, max(ndf, 1), pval),
                     "B only: #chi^{2} / ndf = %.0f / %d, p = %.2g%s" % (
                         b0_chi2, max(b0_ndf, 1), b0_p, b0_flag)]
+            lo_e, hi_e = merr
+            mu_line = ("#mu_{fit} = %.3f^{%+.3f}_{%+.3f}" % (mu, hi_e, lo_e)
+                       if lo_e is not None and hi_e is not None else
+                       "#mu_{fit} = %.3f #pm %.3f (Hesse)" % (mu, err))
             text = [
-                "#mu_{fit} = %.3f #pm %.3f (status %d)" % (mu, err, status),
+                mu_line + ", Bias %+.2f (status %d)"
+                % ((mu - args.inject) / sig if sig > 0 else float("nan"),
+                   status),
                 ("" if cmu is None else
                  "combine, same toy: #mu_{fit} = %.3f" % cmu
                  + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
@@ -726,10 +775,14 @@ def diagnose_tag(tag, args):
                  "header": f"{tag}, #mu_{{inj}} = {args.inject:g}"}
             at_edge = draw_cell(d, os.path.join(
                 plotdir, f"{truth}__fit_{fitname}"), args.pdf)
-            exp_bias = (mu - args.inject) / err if err > 0 else float("nan")
+            exp_bias = (mu - args.inject) / sig if sig > 0 else float("nan")
             table.setdefault(fitname, {})[truth] = {
-                "mu": mu, "mu_err": err, "status": status,
-                "bias": exp_bias, "delta_b_window": db_win,
+                "mu": mu, "mu_err": err, "mu_err_lo": lo_e,
+                "mu_err_hi": hi_e, "sigma_mu": sig, "sigma_mu_from": sig_src,
+                "status": status, "bias": exp_bias,
+                "bias_hesse": ((mu - args.inject) / err if err > 0
+                               else float("nan")),
+                "delta_b_window": db_win,
                 "s_window": s_win, "combine_mu": cmu,
                 "chi2": chi2, "ndf": ndf, "pvalue": pval,
                 "bonly_status": b0_status, "bonly_chi2": b0_chi2,
@@ -742,7 +795,8 @@ def diagnose_tag(tag, args):
                 "combine_at_r_edge": at_edge, "combine_toys": len(mus),
                 "combine_chi2_p": cp, "combine_gof": gof_all}
             print(f"  {truth:>10} <- {fitname:<10} mu {mu:+8.3f} +- "
-                  f"{err:6.3f}"
+                  f"{sig:6.3f} ({sig_src}; Hesse {err:.3f})"
+                  f"  Bias {exp_bias:+6.2f}"
                   + ("" if cmu is None else f" (combine {cmu:+8.3f})")
                   + f"  dB(window) {db_win:+9.0f}  S {s_win:7.0f}"
                   + f"  p{' (typical toy)' if args.asimov else ''} "
@@ -800,9 +854,16 @@ def print_expected(table, names, truths, threshold):
                     cells.append(fmt % v + ("*" if bad(v) else " "))
             print(f"  {fitname:<12}" + "".join(cells))
 
-    matrix("expected Bias from the Asimov of each truth (rows: fit, "
-           "columns: truth; * = above the threshold)", "bias", "%+10.2f",
-           lambda b: abs(b) >= threshold)
+    matrix("expected Bias from the Asimov of each truth, sigma_mu the MINOS "
+           "error facing mu_inj (rows: fit, columns: truth; * = above the "
+           "threshold)", "bias", "%+10.2f", lambda b: abs(b) >= threshold)
+    matrix("the same with the Hesse (symmetric) error, for comparison",
+           "bias_hesse", "%+10.2f", lambda b: abs(b) >= threshold)
+    fallback = [(f, t) for f, row in table.items() for t, c in row.items()
+                if c.get("sigma_mu_from") == "hesse"]
+    if fallback:
+        print("  Hesse error used (no MINOS crossing facing mu_inj): "
+              + ", ".join(f"{t} <- {f}" for f, t in fallback))
     for fit, key in (("S+B fit", "pvalue"),
                      ("background-only fit (r = 0)", "bonly_pvalue")):
         matrix(f"chi2 p of the {fit} to the Asimov, template (ATLAS "
