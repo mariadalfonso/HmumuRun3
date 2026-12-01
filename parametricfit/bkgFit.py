@@ -218,7 +218,11 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
     seed: {parameter name: value}, a second start (seed_values: the fit of
     the order below, carried over). The fit is run from the default start
     and, if given, from the seed; the better result is kept (an accepted
-    status first, then the lower NLL). `start` records which one it was.
+    status first, then the lower NLL). A best fit that still did not
+    converge (a status not in `accept`) is retried from where it stopped,
+    with the NLL offset and then also with strategy 1, keeping the better
+    by the same rule. `start` records which one it was ("default" or
+    "seeded", plus ", retried (...)" if a retry was kept).
 
     Returns a dict with the masked NLL (for the F-test), the sideband
     chi2 and its p-value (for the GOF cut), and the fraction of the PDF
@@ -228,15 +232,19 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
     npar = pdefs.BKG_NPAR[name]
     pars = keep["params"]
 
-    opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Strategy(2),
-            ROOT.RooFit.Save(True),
-            # the masked likelihood: only the sideband contributes, and the
-            # PDF is normalised over the sideband
-            ROOT.RooFit.Range(sb_range),
-            ROOT.RooFit.SumW2Error(True),
-            ROOT.RooFit.PrintLevel(-1),
-            ROOT.RooFit.PrintEvalErrors(-1)]
-    def run():
+    common = [ROOT.RooFit.Minimizer("Minuit2"),
+              ROOT.RooFit.Save(True),
+              # the masked likelihood: only the sideband contributes, and
+              # the PDF is normalised over the sideband
+              ROOT.RooFit.Range(sb_range),
+              ROOT.RooFit.SumW2Error(True),
+              ROOT.RooFit.PrintLevel(-1),
+              ROOT.RooFit.PrintEvalErrors(-1)]
+
+    def run(strategy=2, offset=False):
+        opts = common + [ROOT.RooFit.Strategy(strategy)]
+        if offset:
+            opts.append(ROOT.RooFit.Offset(True))
         pdf.fitTo(data, *opts)
         return pdf.fitTo(data, *opts)
 
@@ -266,6 +274,32 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
         else:
             load(kept)
 
+    # a fit that did not converge (status 2, 3, ...: e.g. 3, Migrad's EDM
+    # stayed above its tolerance): retry from where it stopped, with the
+    # NLL offset (RooFit subtracts its starting value, so Minuit works on
+    # differences of O(1) instead of an NLL of O(1e6), where rounding in
+    # the sum over bins can be as large as the steps near the minimum),
+    # then also with strategy 1. The NLL a retry reports is the offset
+    # one, so its NLL is put on the scale of the others by evaluating one
+    # unoffset NLL at both minima.
+    nll_val = res.minNll()
+    if res.status() not in accept:
+        nll_fn = pdf.createNLL(data, ROOT.RooFit.Range(sb_range))
+        ref = nll_fn.getVal()               # at the current best
+        base = start
+        for strategy, label in ((2, "offset"), (1, "offset, strategy 1")):
+            kept = state()
+            res_try = run(strategy, offset=True)
+            nll_try = nll_val + nll_fn.getVal() - ref
+            if ((res_try.status() not in accept, nll_try)
+                    < (res.status() not in accept, nll_val)):
+                res, nll_val, ref = res_try, nll_try, nll_fn.getVal()
+                start = f"{base}, retried ({label})"
+            else:
+                load(kept)
+            if res.status() in accept:
+                break
+
     # sideband fraction: what part of the PDF lies in the sideband once
     # normalised over the full range. Needed to turn the observed sideband
     # count into a full-range yield.
@@ -280,7 +314,7 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
 
     return {"name": name, "pdf": pdf, "keep": keep, "npar": npar,
             "params": params, "start": start,
-            "nll": res.minNll(), "status": res.status(),
+            "nll": nll_val, "status": res.status(),
             "cov_qual": res.covQual(), "edm": res.edm(),
             "sb_fraction": itg_sb, "result": res}
 
@@ -769,8 +803,11 @@ def main():
         flag = "" if f["status"] == 0 and f["cov_qual"] == 3 else "  <-- check"
         if ok and f["status"] == 1:
             flag += "  (kept: valid minimum, covariance forced)"
-        if f["start"] == "seeded":
+        if f["start"].startswith("seeded"):
             flag += "  (from the order below)"
+        if "retried" in f["start"]:
+            flag += "  (" + f["start"].split("retried ", 1)[1].strip("()") \
+                + " retry)"
         print(f"{nm:<11}{f['npar']:>5}{f['nll']:>14.2f}"
               f"{f['chi2_ndf']:>10.3f}{f['pvalue']:>9.3f}"
               f"{f['sb_fraction']:>8.3f}{f['status']:>8}{flag}")
