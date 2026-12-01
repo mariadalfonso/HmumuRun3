@@ -158,7 +158,11 @@ DATA_MARKER_STYLE = 20
 # ---------------------------------------------------------------------------
 # y-title offset for the TALL upper pad; the ratio-pad offset is too small
 # there and puts the title on top of the tick labels
-MAIN_Y_TITLE_OFFSET = 1.45
+MAIN_Y_TITLE_OFFSET = 1.8
+# ratio-pad range and ticks: the sideband scatter is a few %, and
+# 0.9 / 1.0 / 1.1 alone keep the labels apart (the default 510 crowds them)
+RATIO_LO, RATIO_HI = 0.85, 1.15
+RATIO_NDIV = 503
 
 
 # ---------------------------------------------------------------------------
@@ -578,11 +582,12 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     rframe = ROOT.TH1F("rframe", "", 1, config.XLOW, config.XHIGH)
     rframe.SetDirectory(0)
     rframe.SetStats(0)
-    rframe.SetMinimum(0.80)
-    rframe.SetMaximum(1.20)
+    rframe.SetMinimum(RATIO_LO)
+    rframe.SetMaximum(RATIO_HI)
     rframe.SetTitle(";m_{#mu#mu} [GeV];Data/Template")
     style._style_ratio_axis(rframe.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
     style._style_ratio_axis(rframe.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
+    rframe.GetYaxis().SetNdivisions(RATIO_NDIV)
 
     canvas, outer, pad1, pad2 = style.make_canvas_pads("c_bkg")
     pad1.cd()
@@ -636,7 +641,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     one.SetLineColor(style.fit_color())
     one.SetLineWidth(2)
     one.Draw("same")
-    rbox = ROOT.TBox(SR_LO, 0.80, SR_HI, 1.20)
+    rbox = ROOT.TBox(SR_LO, RATIO_LO, SR_HI, RATIO_HI)
     rbox.SetFillColorAlpha(ROOT.kGray, 0.35)
     rbox.SetLineWidth(0)
     rbox.Draw("same")
