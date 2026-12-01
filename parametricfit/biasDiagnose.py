@@ -38,10 +38,12 @@ Per cell, one plot <plotdir>/<cat>/bias_diag_<tag>_<r>[_asimov]/
 
 and the numbers: mu_fit of this fit, with its MINOS errors and the Bias
 they give (the error facing mu_inj), and of combine's fit of the same toy
-(they should agree; with combine's chi2 p for that toy), the integral of (fitted - truth background) and of
-the injected signal over 120-130 GeV, and the binned chi2 and p-value of
-both fits (toyGof.chi2_pvalue: 1 GeV bins merged as bkgFit.py does, ndf
-= merged bins - floating parameters, r among them only for S+B).
+(they should agree; with combine's chi2 p for that toy), the integral of
+(fitted - truth background) and of the injected signal over 120-130 GeV,
+and the binned chi2 and p-value of both fits (toyGof.chi2_pvalue: the
+plot bins, --plot-bin-width, sparse ones merged as bkgFit.py merges its
+bins; ndf = merged bins - floating parameters, r among them only for
+S+B).
 
 The fit here is a RooFit fit of the channel's S+B pdf, the index frozen to
 the fit function and the other functions' parameters frozen (as
@@ -62,7 +64,8 @@ the S+B and the background-only fits to the Asimov, each two ways: the
 template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of the
 Asimov's chi2, p > 1%; the Asimov's chi2 is the shapes' mismatch alone,
 with the data's errors), and the p a typical toy would get (p of chi2 +
-ndf, stricter; the toy fits agree with it), and writes them to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
+ndf, stricter; the toy fits agree with it). Every cell's numbers are
+written to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
 Its plots leave the Asimov's chi2 p out (the template p is ~1 for any
 shape the data cannot tell apart, however biased): they give only the
 chi2 p of combine's S+B fits to the toys, their median and the fraction
@@ -693,9 +696,10 @@ def diagnose_tag(tag, args):
             cp = (None if args.asimov else
                   gof.get(seed, {}).get(args.toy))
             fsb_bins = per_bin(fit_sb, NSUB, step)
-            # the chi2 biasStudy.py's toy goodness of fit uses (toyGof):
-            # bins merged as bkgFit.py does, the free parameters and r
-            # counted (MH and the constrained nuisances are fixed here)
+            # the chi2 of biasStudy.py's toy goodness of fit (toyGof),
+            # here in the plot bins: sparse bins merged as bkgFit.py does,
+            # the free parameters and r counted (MH and the constrained
+            # nuisances are fixed here)
             chi2, ndf, pval = toyGof.chi2_pvalue(h, fsb_bins,
                                                  free_params(model))
             pt_sb, pt_b0 = typical_p(chi2, ndf), typical_p(b0_chi2, b0_ndf)

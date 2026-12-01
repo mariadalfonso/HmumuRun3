@@ -41,7 +41,7 @@ The note writes the exponentials in m itself, not in m - 125; so does this
 file, except BWZRedux. There e^(a m + b m^2) has a and b almost fully
 correlated (m^2 ~ 2 m0 m over the window) and on scales 1e4 apart, so
 Minuit forces its covariance positive-definite (status 1) on every fit,
-and bkgFit.py drops it. e^(a t + b t^2) is the same family (a, b map
+which bkgFit.py keeps only as flagged (and drops with --strict-status). e^(a t + b t^2) is the same family (a, b map
 linearly onto the note's; the constant goes into the normalisation): the
 same minimum, and toy fits converge with an accurate covariance about
 70% of the time. bwzredux1 and 2 use the same t. In the window m > mZ,

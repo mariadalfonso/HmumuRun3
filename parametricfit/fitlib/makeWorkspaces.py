@@ -15,12 +15,8 @@ With --members families the multipdf holds every family's F-test pick
 (bkgFit.py's family_choice, each passing the goodness of fit) and goes to
 Bkg_<tag>_families_workspace.root instead. That is the input of
 biasStudy.py --mode single (the Run 2 note's truth x fit matrix).
---order FAMILY=N replaces a family's pick by its order-N member
-(buildWorkspace.py --fixed-bern-order / --order use it to give a
-family one order in every bin); a member that fails the goodness of fit in this bin leaves
-its family out here. --lowest instead takes each family's LOWEST order
-that converged and passes the goodness of fit in this bin (where the
-F-test starts), for a bias study of the least flexible members.
+--order and --lowest: see buildWorkspace.py (--order, --fixed-bern-order,
+--lowest-order), which passes them to this script for each bin.
 
 With --members core the multipdf is the core-PDF of corePdfFit.py
 (Bkg_<tag>_core_params.json): core x this bin's SMF per core, the core
@@ -144,7 +140,8 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
     before bkgFit.py applied the goodness of fit in the F-test), lowest
     penalised NLL first. orders {family: N} replaces a family's pick by its
     order-N member; one that fails the goodness of fit in this bin (or did
-    not converge) drops its family here. lowest: each family's lowest order
+    not converge) drops its family here, and a family with no pick here is
+    skipped, both with a warning. lowest: each family's lowest order
     that converged and passes the goodness of fit, instead of its pick."""
     pdefs.check_member_names(rec["candidates"], source)
     if members == "envelope":
@@ -164,7 +161,9 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
             choice[fam] = low
     for fam, n in (orders or {}).items():
         if fam not in choice:
-            continue                    # no pick in this bin
+            print(f"  !! --order {fam}={n}: no F-test pick in "
+                  f"{source or 'the JSON'}; {fam} left out of this bin")
+            continue
         nm = pdefs.family_member(fam, n)
         why = ("no converged fit" if nm not in cand else
                None if passes_gof(rec, nm) else

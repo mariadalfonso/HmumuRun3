@@ -45,8 +45,9 @@ on which Minuit2 can abort a whole job. Fits made before this are refused
 Each toy fit also has a goodness of fit (fitlib/toyGof.py): Combine
 tracks every floating parameter of the fit (--trackParameters), and right
 after the fit the S+B expectation at its best point is compared with the
-toy, a binned chi2 as bkgFit.py's (1 GeV bins, sparse ones merged) over
-the full window, ndf = bins - (free parameters + r). The report prints
+toy, a binned chi2 in 1 GeV bins (toyGof.BIN_GEV), sparse ones merged as
+bkgFit.py merges its 0.1 GeV bins (fitlib/gof.py), over the full window,
+ndf = merged bins - (free parameters + r). The report prints
 per cell the fraction of toys with p > 0.01 and their median p, under the
 Bias matrix (not in the matrix plots; biasDiagnose.py shows them per
 cell): a cell whose toys the fit cannot describe (the data would have
@@ -143,7 +144,7 @@ FITS_DIR = os.path.normpath(os.path.join(HERE, "..", "analysis", "FITS"))
 
 MH = 125.0
 MULTIPDF_CLASS = "RooMultiPdf"
-PULL_THRESHOLD = 0.20      # |median pull| above this fails
+PULL_THRESHOLD = 0.20      # |Bias| (--metric) at or above this fails
 MIN_VALID_FRAC = 0.90      # warn when fewer toys than this give a usable pull
 PULL_RANGE = 5.0           # pull histogram and Gaussian fit over +/- this
 PULL_BINS = 50
@@ -605,8 +606,8 @@ def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
     """Fit the toys of `stem`: pdfindex floating (ifit None), as in the
     limit, or frozen to member ifit, with `freeze` (the other members'
     parameters) frozen too, and `track` written at each toy's best fit
-    (--trackParameters, for the chi2 of toyGof). Returns the fit output's
-    stem.
+    (--trackParameters, for the chi2 of toyGof). Returns (the fit output's
+    stem, whether the fit ran and its output was kept).
 
     With the index frozen Combine does not freeze the other members'
     parameters itself (MINIMIZER_freezeDisassociatedParams acts only while
@@ -1219,8 +1220,9 @@ def plot_member(pulls, s, tag, gen, r_inj, outbase, pdf):
 
 
 def plot_rows(groups, title, threshold, outbase, pdf):
-    """Median Bias as one row per generating member, grouped under a header
-    row per BDT bin. groups is a list of (header or None, {member: summary}).
+    """The Bias (--metric) as one row per truth, grouped under a header row
+    per BDT bin (or core-PDF test). groups is a list of (header or None,
+    {truth: summary}).
 
     Rows rather than columns, so a long envelope never crowds the labels:
     the member is the axis label, its value is printed in a column on the
@@ -1356,13 +1358,14 @@ def plot_rows(groups, title, threshold, outbase, pdf):
 
 
 def plot_summary(results, tag, r_inj, threshold, outbase, pdf):
-    """Median Bias per generating member of one tag's envelope."""
+    """The Bias (--metric) per generating member of one tag's envelope."""
     plot_rows([(None, results)], f"{tag}, #mu_{{inj}} = {r_inj:g}",
               threshold, outbase, pdf)
 
 
 def plot_summary_bins(by_bin, title, r_inj, threshold, outbase, pdf):
-    """Median Bias per generating member, one block of rows per BDT bin.
+    """The Bias (--metric) per generating member, one block of rows per BDT
+    bin.
     by_bin maps a bin label to that bin's report summary; each bin has its
     own envelope, so the members differ from block to block."""
     groups = [(style.BIN_LABEL.get(b, b), summary["members"])
@@ -2272,10 +2275,14 @@ def main():
     ap.add_argument("--carddir", default=None,
                     help="where buildWorkspace.py wrote datacard_<tag>.txt "
                          "(datacard_<tag>_families.txt for --mode single; "
+                         "datacard_<name>_core.txt and "
+                         "datacard_<name>_families.txt for --mode core, "
+                         "<name> the combined card's, e.g. ggHcat_bdt_Run3; "
                          "default WS_<year>)")
     ap.add_argument("--outdir", default="BIAS",
                     help="toys, fits and summaries go to <outdir>/<tag>/ "
-                         "(<outdir>/<tag>_single/ for --mode single)")
+                         "(<outdir>/<tag>_single/ for --mode single, "
+                         "<outdir>/<name>_core/ for --mode core)")
     ap.add_argument("--plotdir",
                     default=os.path.expanduser("~/public_html/HmumuFits/bias"),
                     help="plots land in <plotdir>/<category>/")
@@ -2288,7 +2295,9 @@ def main():
     ap.add_argument("-j", "--jobs", type=int, default=1,
                     help="combine processes run at once")
     ap.add_argument("--seed", type=int, default=12345,
-                    help="job k of member i uses seed + 1000*i + k")
+                    help="job k of member i uses seed + 1000*i + k; "
+                         "--mode core: job k of test t and family f uses "
+                         "seed + 10000*t + 100*f + k")
     ap.add_argument("--rrange", nargs=2, type=float, default=None,
                     metavar=("RMIN", "RMAX"),
                     help="r range of the toy fits (default: from an Asimov "

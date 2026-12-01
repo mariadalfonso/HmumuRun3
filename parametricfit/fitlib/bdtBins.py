@@ -2,8 +2,7 @@
 bdtBins.py -- the BDT-bin cuts of every category: SELMVA, and the check that
 a fit output was made with the cuts in force now.
 
-No ROOT here, so the Combine-container side (buildWorkspace.py) can import
-it. prepareFits re-exports SELMVA and get_selection.
+No ROOT here. prepareFits re-exports SELMVA and get_selection.
 
 Where the cuts come from, per category:
   1. fitlib/bdt_bins.json, if it has the category: the split that

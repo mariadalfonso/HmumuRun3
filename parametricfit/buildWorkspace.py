@@ -3,7 +3,7 @@ buildWorkspace.py -- from the fit JSONs to the Combine workspace, in one go.
 
     python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --wsdir WS_Run3
 
-Steps 3-5 of the chain (README), inside the Combine container, after sigFit.py
+Step 2 of the chain (README), inside the Combine container, after sigFit.py
 and bkgFit.py have run in conda:
 
   1. fitlib/makeWorkspaces.py for each bin
@@ -29,10 +29,13 @@ bin to bin. Every file name gets _families
 cards stay as they are. --fixed-bern-order gives each Bernstein family
 (FEWZ x Bern, Landau x Bern, ...) ONE order in every bin instead: the
 highest of its F-test picks over the bins of -b that converged and passes
-the goodness of fit in every bin. --order FAMILY=N (alias --bern-order)
+the goodness of fit in every bin (else the highest order that passes in
+every bin, else the highest pick). --order FAMILY=N (alias --bern-order)
 fixes that family at order N in every bin, for any family with several
-orders: the Bernstein ones, exponential, power, bwzredux (a bin where
-that order fails the goodness of fit leaves the family out).
+orders: the Bernstein ones, exponential, power, bwzredux; it overrides
+--fixed-bern-order for that family. A bin where that order did not
+converge or fails the goodness of fit, or that has no F-test pick of the
+family, leaves the family out (fitlib/makeWorkspaces.py says so).
 
 --members families --lowest-order takes instead, in each bin, every
 family's LOWEST order that passes the goodness of fit (the order the
@@ -88,7 +91,7 @@ def suffix(args):
 
 def chain_name(args):
     """ggHcat_bdt_Run3 for bdt0 bdt1 bdt2, ggHcat_incl_2024 for one bin
-    (+ _families with --members families)."""
+    (+ _families or _core with --members families or core)."""
     if args.name:
         return args.name + suffix(args)
     if len(args.bins) == 1:
@@ -121,16 +124,8 @@ def run(cmd, args, cwd=HERE, stdout=None):
 # ---------------------------------------------------------------------------
 
 def bern_orders(args):
-    """{family: order} for --members families: families given ONE order
-    in every bin. --order FAMILY=N fixes that family at N (any family
-    with more than one order: the Bernstein ones, exponential, power,
-    bwzredux); --fixed-bern-order fixes every other Bernstein family at
-    its highest F-test
-    pick over the bins that converged and passes the goodness of fit in
-    every bin that has the family (else the highest order that does). A
-    family left out keeps each bin's own F-test pick (the default). An
-    order that fails in a bin leaves the family out of that bin
-    (makeWorkspaces.py says so)."""
+    """{family: order} for --members families, from --order and
+    --fixed-bern-order as the module docstring describes them."""
     recs = []
     for tag in tags(args):
         path = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
@@ -170,7 +165,9 @@ def bern_orders(args):
             else:
                 out[fam], how = max(picks), ("no order passes in every "
                                              "bin; highest pick")
-        print(f"order    : {pdefs.family_member(fam, out[fam])} in every bin "
+        where = ("in every bin" if len(have) == len(recs) else
+                 f"in the {len(have)} of {len(recs)} bins with a {fam} pick")
+        print(f"order    : {pdefs.family_member(fam, out[fam])} {where} "
               f"({how}; F-test picks {'/'.join(map(str, picks)) or '-'})")
     return out
 

@@ -6,7 +6,7 @@ from ROOT import RooExponential, RooAddPdf, RooGenericPdf, RooArgList, RooFormul
 from . import agnostic, bwz, dyCore, fewz, mcCore
 
 class PDFDefinitions:
-    """Centralized PDF definitions for signal and background fits"""
+    """Centralized PDF definitions for background fits"""
     
     @staticmethod
     def create_bkg_pdfs(x, tag, mc_core=None):
@@ -189,8 +189,8 @@ BKG_FAMILIES = {
 # {member: family}
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
-# The default candidates of bkgFit.py: the families of the Run 2 H->mumu
-# analysis note, Sec. 5.3, the physics-inspired 5.1-5.5 and the agnostic
+# The families of the Run 2 H->mumu analysis note, Sec. 5.3 (bkgFit.py
+# --all-run2), the physics-inspired 5.1-5.5 and the agnostic
 # 5.6-5.11. Every parameter floats on data; FEWZ is the only fixed input.
 RUN2_FAMILIES = [
     "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5

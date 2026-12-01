@@ -112,10 +112,11 @@ fewz.quiet_bin_integrator()      # its RooBinIntegrator warning, every fit
 # ---------------------------------------------------------------------------
 # blinding
 # ---------------------------------------------------------------------------
-# Blinded window for the BACKGROUND FIT (see the module docstring for why
-# it is narrower than `isH`). Everything downstream -- the named ranges,
-# the chi2 bin merging, the shaded box on the plot, f_sb and so the
-# extrapolated norm -- follows from these two numbers.
+# Blinded window for the BACKGROUND FIT, narrower than the analysis's
+# `isH` (115-135): the fit only needs the signal region masked, and 120-130
+# leaves 30 of the 40 GeV to constrain the shape. Everything downstream --
+# the named ranges, the chi2 bin merging, the shaded box on the plot, f_sb
+# and so the extrapolated norm -- follows from these two numbers.
 SR_LO, SR_HI = 120.0, 130.0        # blinded Higgs signal region
 R_SB_LOW = "sbLow"                 # 110 - 120
 R_SB_HIGH = "sbHigh"               # 130 - 150

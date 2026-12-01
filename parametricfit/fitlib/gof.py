@@ -1,6 +1,7 @@
 """
 gof.py -- the binned chi2 goodness-of-fit shared by bkgFit.py (sidebands
-vs data) and mcCoreFit.py (full window vs the background MC).
+vs data), mcCoreFit.py (full window vs the background MC) and toyGof.py
+(bias-study toys).
 """
 
 import ROOT

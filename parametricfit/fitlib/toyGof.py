@@ -24,7 +24,8 @@ import ROOT
 
 from fitlib.gof import CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD, chi2_test
 
-BIN_GEV = 1.0           # chi2 binning, as bkgFit.py's
+BIN_GEV = 1.0           # chi2 bins (bkgFit.py's are 0.1 GeV); both merged
+                        # by significance (fitlib/gof.py)
 NSUB = 5                # expectation: midpoints of NSUB slices per bin
 TRACKED = "trackedParam_"
 Q_BEST = -1.0           # quantileExpected of the best-fit row
