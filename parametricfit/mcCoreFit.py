@@ -51,7 +51,7 @@ import ROOT
 
 from fitlib import bdtBins, config, dyCore, mcCore, style
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
-                        merge_chi2_bins)
+                        chi2_test, pdf_histogram)
 
 CORE_RGB = {"mcexp": (42, 120, 214), "mcpow": (235, 104, 52),
             "mcdy": (27, 175, 122)}
@@ -119,21 +119,9 @@ def gof_vs_mc(x, h, pdf, npar):
     A bin too sparse to leave any degree of freedom gets p = 0: a core
     that cannot be tested is not frozen.
     """
-    nset = ROOT.RooArgSet(x)
     total = h.Integral(1, h.GetNbinsX())
-    h_pdf = h.Clone(f"hpdf_{pdf.GetName()}")
-    h_pdf.SetDirectory(0)
-    h_pdf.Reset()
-    for i in range(1, h.GetNbinsX() + 1):
-        x.setVal(h.GetBinCenter(i))
-        h_pdf.SetBinContent(i, total * pdf.getVal(nset) * h.GetBinWidth(i))
-    chi2, nbins = merge_chi2_bins(h, h_pdf, 0.0, 0.0,
-                                  CHI2_MIN_BIN_SIGNIFICANCE)
-    ndf = nbins - 1 - npar
-    p = ROOT.TMath.Prob(chi2, ndf) if ndf > 0 else 0.0
-    return {"chi2": chi2, "ndf": ndf,
-            "chi2_ndf": chi2 / ndf if ndf > 0 else -1.0,
-            "pvalue": p, "n_bins": nbins}
+    h_pdf = pdf_histogram(x, h, pdf, total, f"hpdf_{pdf.GetName()}")
+    return chi2_test(h, h_pdf, 0.0, 0.0, 1 + npar)
 
 
 def lo_core_hist(name, nbins, total):

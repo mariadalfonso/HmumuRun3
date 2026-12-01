@@ -60,10 +60,9 @@ def read_bins(wsdir, category, year):
 
 def families(recs):
     """The families any bin fitted, DEFAULT_FAMILIES first"""
-    fam_of = {m: f for f, ms in pdefs.BKG_FAMILIES.items() for m in ms}
-    seen = {fam_of[n] for r in recs.values() for n in
+    seen = {pdefs.FAMILY_OF[n] for r in recs.values() for n in
             list(r["candidates"]) + list(r.get("failed_fits", {}))
-            if n in fam_of}
+            if n in pdefs.FAMILY_OF}
     order = pdefs.DEFAULT_FAMILIES + [f for f in pdefs.BKG_FAMILIES
                                       if f not in pdefs.DEFAULT_FAMILIES]
     return [f for f in order if f in seen]

@@ -77,7 +77,6 @@ import os
 import ROOT
 
 import biasStudy as bs
-from fitlib import pdfDefinitions as pdefs
 from fitlib import style, toyGof
 from fitlib.gof import GOF_THRESHOLD
 
@@ -90,7 +89,6 @@ TRUTH_RGB = (200, 30, 30)
 FIT_RGB = (31, 90, 180)
 BONLY_RGB = (230, 120, 0)
 SIG_RGB = (190, 190, 190)
-EDGE_FRAC = 1e-3            # mu_fit this close to the range edge: at it
 R_WIDTH = 20.0              # this fit's r range: mu_inj +/- R_WIDTH sigma_r
 
 
@@ -154,13 +152,7 @@ class Model:
 
 
 def load_model(t2w, tag):
-    if not pdefs.load_combine(quiet=True):
-        raise SystemExit("needs libHiggsAnalysisCombinedLimit: run inside "
-                         "the Combine container")
-    f = ROOT.TFile.Open(t2w)
-    if not f or f.IsZombie():
-        raise SystemExit(f"cannot open {t2w}")
-    w = f.Get("w")
+    f, w = bs.open_ws(t2w)
     ROOT.SetOwnership(f, False)         # keep the workspace alive
     multi = bs.find_multipdf(w, tag)
     members = [multi.getPdf(i) for i in range(multi.getNumPdfs())]
@@ -182,9 +174,7 @@ def load_model(t2w, tag):
     # removes a floating category from its parameter list while iterating
     # over it, which throws for some orders of the parameters
     index.setConstant(True)
-    globs = bs.model_set(w, "globalObservables")
-    fixed = sorted(n for n in bs.model_set(w, "nuisances")
-                   if f"{n}_In" in globs) + ["MH"]
+    fixed = sorted(bs.constrained_nuisances(w)) + ["MH"]
     names = [bs.short_name(p.GetName(), tag) for p in members]
     return Model(w, x, add, terms, members, index.setIndex, w.var("r"),
                  fixed, names)
@@ -253,7 +243,7 @@ def side_error(mu, r_inj, minos_err, rrange):
     e = hi if side == "hi" else lo
     if e is None:
         return None, side
-    edge = EDGE_FRAC * (rrange[1] - rrange[0])
+    edge = bs.EDGE_FRAC * (rrange[1] - rrange[0])
     bound = mu + e
     if bound > rrange[1] - edge or bound < rrange[0] + edge:
         return None, side
@@ -284,18 +274,6 @@ def free_params(model):
                if not v.isConstant() and v.GetName() != xname)
 
 
-def hist_of(data, x, edges, name):
-    """The data in the plot binning."""
-    h = ROOT.TH1D(name, "", len(edges) - 1, edges[0], edges[-1])
-    h.SetDirectory(0)
-    for i in range(data.numEntries()):
-        row = data.get(i)
-        h.Fill(row.getRealValue(x.GetName()), data.weight())
-    for b in range(1, h.GetNbinsX() + 1):
-        h.SetBinError(b, math.sqrt(max(h.GetBinContent(b), 0.0)))
-    return h
-
-
 def grid(lo, hi, nbins, nsub=NSUB):
     """Midpoints of nsub sub-intervals of every plot bin."""
     step = (hi - lo) / float(nbins * nsub)
@@ -318,15 +296,13 @@ def window_integral(xs, dens, step, lo=WINDOW[0], hi=WINDOW[1]):
 
 def cell_results(outdir, prefix, r_inj, rrange, requested):
     """Combine's fits of the cell: (pulls, every toy's mu_fit, the dropped
-    toys {reason: count})."""
+    toys {reason: count}, the fit files' rows {path: read_singles(path)})."""
     files = sorted(glob.glob(os.path.join(outdir, f"fit_{prefix}_s*.root")))
-    pulls, _, _, drop = bs.collect_pulls(files, r_inj, rrange, None,
-                                         requested)
-    mus = []
-    for path in files:
-        mus += [t["best"] for t in bs.read_singles(path).values()
-                if "best" in t]
-    return pulls, mus, drop
+    rows = {path: bs.read_singles(path) for path in files}
+    pulls, _, _, drop = bs.pulls_of(rows, r_inj, rrange, requested)
+    mus = [t["best"] for toys in rows.values() for t in toys.values()
+           if "best" in t]
+    return pulls, mus, drop, rows
 
 
 def cell_gof(outdir, prefix):
@@ -358,12 +334,11 @@ def diag_rrange(meta, key, r_inj, width):
     return [new_lo, r_inj + width * sig], f"#pm{width:g} #sigma_{{r}}"
 
 
-def combine_mu(outdir, prefix, seed, k):
-    """Combine's mu_fit of toy k of job `seed`, or None."""
+def combine_mu(rows, outdir, prefix, seed, k):
+    """Combine's mu_fit of toy k of job `seed`, or None; rows as
+    cell_results returns them."""
     path = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
-    if not os.path.isfile(path):
-        return None
-    return bs.read_singles(path).get(k, {}).get("best")
+    return rows.get(path, {}).get(k, {}).get("best")
 
 
 # ---------------------------------------------------------------------------
@@ -374,13 +349,19 @@ def color(rgb):
     return ROOT.TColor.GetColor(*rgb)
 
 
-def label(pad, right):
-    """CMS Internal on the left and `right` on the right, above the frame."""
+def ndc_latex(size):
+    """A TLatex in NDC, font 42, text size `size`."""
     t = ROOT.TLatex()
     t.SetNDC()
-    y = 1 - 0.75 * pad.GetTopMargin()
     t.SetTextFont(42)
-    t.SetTextSize(0.05)
+    t.SetTextSize(size)
+    return t
+
+
+def label(pad, right):
+    """CMS Internal on the left and `right` on the right, above the frame."""
+    t = ndc_latex(0.05)
+    y = 1 - 0.75 * pad.GetTopMargin()
     t.DrawLatex(pad.GetLeftMargin(), y, "#bf{CMS} #it{Internal}")
     t.SetTextAlign(31)
     t.SetTextSize(0.042)
@@ -469,10 +450,7 @@ def draw_cell(d, outbase, pdf):
     leg.AddEntry(g_b0, f"B-only fit (#mu = 0): {d['fit']}", "l")
     leg.Draw()
     keep.append(leg)
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(42)
-    lat.SetTextSize(0.036)
+    lat = ndc_latex(0.036)
     x0, y0 = 0.50, 0.57
     for k, line in enumerate(d["text"]):
         lat.DrawLatex(x0, y0 - 0.048 * k, line)
@@ -541,17 +519,17 @@ def draw_cell(d, outbase, pdf):
         hp.SetDirectory(0)
         for p in pulls:
             hp.Fill(p)
-        hp.SetFillColor(ROOT.TColor.GetColor(*bs.PULL_FILL_RGB))
-        hp.SetLineColor(ROOT.TColor.GetColor(*bs.PULL_LINE_RGB))
+        hp.SetFillColor(color(bs.PULL_FILL_RGB))
+        hp.SetLineColor(color(bs.PULL_LINE_RGB))
         hp.SetMaximum(1.8 * hp.GetMaximum())     # room for the text
         axis_sizes(hp)
         hp.Draw("HIST")
         keep.append(hp)
         n = len(pulls)
-        mean = sum(pulls) / n
         lines = [f"{d['truth']} toys, fit {d['fit']}",
                  f"valid fits: {n} / {n + sum(d['drop'].values())}",
-                 "mean %+.2f, median %+.2f" % (mean, bs.median(pulls))]
+                 "mean %+.2f, median %+.2f" % (d["pull_mean"],
+                                               d["pull_median"])]
         dropped = ", ".join(f"{k} {v}" for k, v in d["drop"].items() if v)
         if dropped:
             lines.append(f"dropped: {dropped}")
@@ -560,10 +538,7 @@ def draw_cell(d, outbase, pdf):
                      % (g["threshold"], 100 * g["frac_pass"], g["n"],
                         g["median_p"]) if g.get("n") else
                      "#chi^{2} p: none (no gof_*.json)")
-        t = ROOT.TLatex()
-        t.SetNDC()
-        t.SetTextFont(42)
-        t.SetTextSize(0.045)
+        t = ndc_latex(0.045)
         for k, line in enumerate(lines):
             t.DrawLatex(0.20, 0.85 - 0.06 * k, line)
         keep.append(t)
@@ -581,8 +556,8 @@ def draw_cell(d, outbase, pdf):
     for v in d["mus"]:
         hm.Fill(min(max(v, lo + 1e-9), hi - 1e-9))
     outside = sum(1 for v in d["mus"] if v < lo or v > hi)
-    hm.SetFillColor(ROOT.TColor.GetColor(*bs.PULL_FILL_RGB))
-    hm.SetLineColor(ROOT.TColor.GetColor(*bs.PULL_LINE_RGB))
+    hm.SetFillColor(color(bs.PULL_FILL_RGB))
+    hm.SetLineColor(color(bs.PULL_LINE_RGB))
     hm.SetMaximum(1.8 * max(hm.GetMaximum(), 1))   # room for the text
     axis_sizes(hm)
     hm.Draw("HIST")
@@ -592,12 +567,9 @@ def draw_cell(d, outbase, pdf):
     l_inj.SetLineWidth(2)
     l_inj.Draw()
     clo, chi = d["rrange"]
-    edge = EDGE_FRAC * (chi - clo)
+    edge = bs.EDGE_FRAC * (chi - clo)
     at_edge = sum(1 for v in d["mus"] if v < clo + edge or v > chi - edge)
-    t = ROOT.TLatex()
-    t.SetNDC()
-    t.SetTextFont(42)
-    t.SetTextSize(0.045)
+    t = ndc_latex(0.045)
     t.DrawLatex(0.20, 0.85, f"this fit and the axis: [{lo:.3g}, {hi:.3g}] "
                             f"({d['rnote']})")
     t.DrawLatex(0.20, 0.79, f"combine: [{clo:.3g}, {chi:.3g}], at an edge "
@@ -679,7 +651,7 @@ def diagnose_tag(tag, args):
                 continue
             data = read_toy(toys, args.toy, x)
             data_label = f"{truth} toy {args.toy} (job s{seed})"
-        h = hist_of(data, x, edges, f"h_data_{i}")
+        h = toyGof.binned(data, x, edges, f"h_data_{i}")
         for j in fits:
             fitname = names[j]
             prefix = f"gen{i}_fit{j}_{key}"
@@ -709,10 +681,12 @@ def diagnose_tag(tag, args):
             fit_b = model.density(xs, True)
             db_win = (window_integral(xs, fit_b, step)
                       - window_integral(xs, truth_b, step))
-            cmu = None if args.asimov else combine_mu(outdir, prefix, seed,
-                                                       args.toy)
-            pulls, mus, drop = cell_results(
+            pulls, mus, drop, rows = cell_results(
                 outdir, prefix, args.inject, rrange, meta.get("ntoys", {}))
+            cmu = None if args.asimov else combine_mu(rows, outdir, prefix,
+                                                       seed, args.toy)
+            pull_mean = sum(pulls) / len(pulls) if pulls else None
+            pull_median = bs.median(pulls) if pulls else None
             gof = cell_gof(outdir, prefix)
             gof_all = toyGof.summarize_p(
                 [p for toys in gof.values() for p in toys.values()])
@@ -724,13 +698,15 @@ def diagnose_tag(tag, args):
             # counted (MH and the constrained nuisances are fixed here)
             chi2, ndf, pval = toyGof.chi2_pvalue(h, fsb_bins,
                                                  free_params(model))
+            pt_sb, pt_b0 = typical_p(chi2, ndf), typical_p(b0_chi2, b0_ndf)
+            exp_bias = (mu - args.inject) / sig if sig > 0 else float("nan")
             win = "%g-%g GeV" % WINDOW
             b0_flag = "" if b0_status == 0 else f" (status {b0_status})"
             if args.asimov:
                 # only the S+B fits to the toys: not the Asimov's own chi2
                 # p (the template p, ~1 for any shape the data cannot tell
                 # apart), and no B-only line (combine fits no B-only toys)
-                p_sb, p_b0 = typical_p(chi2, ndf), typical_p(b0_chi2, b0_ndf)
+                p_sb, p_b0 = pt_sb, pt_b0
                 gof_lines = [
                     "S+B: #chi^{2} p %.2g (toy median), %.0f%% > %g"
                     % (gof_all["median_p"], 100 * gof_all["frac_pass"],
@@ -749,9 +725,7 @@ def diagnose_tag(tag, args):
                        if lo_e is not None and hi_e is not None else
                        "#mu_{fit} = %.3f #pm %.3f (Hesse)" % (mu, err))
             text = [
-                mu_line + ", Bias %+.2f (status %d)"
-                % ((mu - args.inject) / sig if sig > 0 else float("nan"),
-                   status),
+                mu_line + ", Bias %+.2f (status %d)" % (exp_bias, status),
                 ("" if cmu is None else
                  "combine, same toy: #mu_{fit} = %.3f" % cmu
                  + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
@@ -767,13 +741,14 @@ def diagnose_tag(tag, args):
                  "truth_b": per_bin(truth_b, NSUB, step),
                  "truth_s": per_bin(truth_s, NSUB, step),
                  "fit_b": per_bin(fit_b, NSUB, step), "fit_sb": fsb_bins,
-                 "pulls": pulls, "mus": mus, "drop": drop, "gof": gof_all,
+                 "pulls": pulls, "pull_mean": pull_mean,
+                 "pull_median": pull_median, "mus": mus, "drop": drop,
+                 "gof": gof_all,
                  "rrange": rrange, "rplot": drange, "rnote": rnote,
                  "text": text,
                  "header": f"{tag}, #mu_{{inj}} = {args.inject:g}"}
             at_edge = draw_cell(d, os.path.join(
                 plotdir, f"{truth}__fit_{fitname}"), args.pdf)
-            exp_bias = (mu - args.inject) / sig if sig > 0 else float("nan")
             table.setdefault(fitname, {})[truth] = {
                 "mu": mu, "mu_err": err, "mu_err_lo": lo_e,
                 "mu_err_hi": hi_e, "sigma_mu": sig, "sigma_mu_from": sig_src,
@@ -785,11 +760,9 @@ def diagnose_tag(tag, args):
                 "chi2": chi2, "ndf": ndf, "pvalue": pval,
                 "bonly_status": b0_status, "bonly_chi2": b0_chi2,
                 "bonly_ndf": b0_ndf, "bonly_pvalue": b0_p,
-                "pvalue_typical": typical_p(chi2, ndf),
-                "bonly_pvalue_typical": typical_p(b0_chi2, b0_ndf),
-                "combine_mean_pull": (sum(pulls) / len(pulls)
-                                      if pulls else None),
-                "combine_median_pull": bs.median(pulls) if pulls else None,
+                "pvalue_typical": pt_sb, "bonly_pvalue_typical": pt_b0,
+                "combine_mean_pull": pull_mean,
+                "combine_median_pull": pull_median,
                 "combine_at_r_edge": at_edge, "combine_toys": len(mus),
                 "combine_chi2_p": cp, "combine_gof": gof_all}
             print(f"  {truth:>10} <- {fitname:<10} mu {mu:+8.3f} +- "
@@ -800,8 +773,7 @@ def diagnose_tag(tag, args):
                   + f"  p{' (typical toy)' if args.asimov else ''} "
                     f"S+B {p_sb:.2g} B-only {p_b0:.2g}"
                   + f"  combine pulls: mean "
-                  + ("%+7.2f median %+6.2f" % (
-                      sum(pulls) / len(pulls), bs.median(pulls))
+                  + ("%+7.2f median %+6.2f" % (pull_mean, pull_median)
                      if pulls else "   -")
                   + f"  at r edge {at_edge}/{len(mus)}"
                   + ("  combine p>%g: %.0f%%" % (gof_all["threshold"],

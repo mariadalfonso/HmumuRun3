@@ -32,6 +32,12 @@ ROOT.gSystem.Load("/code/HiggsAnalysis/CombinedLimit/build/lib/libHiggsAnalysisC
 SIG_PDF = 'crystal_ball'
 BKG_PDF = 'multipdf'
 
+def pdf_name(proc, tag):
+    """the model of process `proc` in its input workspace"""
+    if proc.startswith('bkg'):
+        return BKG_PDF+"_"+tag+"_"+'bkg'
+    return SIG_PDF+"_"+tag+"_"+proc
+
 # these are the various signal datasets: TO UPDATES
 ENUM={
     'ggH': 0,
@@ -126,10 +132,9 @@ for cat in category:
         print('doing', proc)
         if proc.startswith('bkg'):
             wInput=fBkgIn.Get("w")
-            name = BKG_PDF+"_"+tag+"_"+'bkg'
         else:
             wInput=fSigIn.Get("w")
-            name = SIG_PDF+"_"+tag+"_"+proc
+        name = pdf_name(proc, tag)
 
         print("proc=",proc," cat=",cat," name=",name)
         func = wInput.pdf(name)
@@ -202,7 +207,7 @@ for cat in category:
             datacard.write("\t1") # I handle this via rateParma
         else:
             wInput=fSigIn.Get("w")
-            name = SIG_PDF+"_"+tag+"_"+proc
+            name = pdf_name(proc, tag)
             var = wInput.obj(name+"_norm")
             datacard.write("\t%6f"%var.getVal())
 datacard.write("\n")
@@ -217,7 +222,7 @@ for cat in category:
     for proc in mcAll:
         if proc.startswith('bkg'):
             wInput=fBkgIn.Get("w")
-            name = BKG_PDF+"_"+tag+"_"+'bkg'
+            name = pdf_name(proc, tag)
             nameNorm = name+"_norm"
 
             datacard.write(nameNorm)

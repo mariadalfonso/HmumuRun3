@@ -217,7 +217,10 @@ SINGLE_BINS_YMAX = 2.0              # the points from -YMAX to +YMAX (the
                                     # note: 1.5); beyond, a triangle there
 
 # quantileExpected of the three rows --algo singles writes per toy
-Q_BEST, Q_LO, Q_HI = -1.0, -0.32, 0.32
+Q_BEST, Q_LO, Q_HI = toyGof.Q_BEST, -0.32, 0.32
+# a toy's interval bound this close (fraction of the r range) to the range
+# edge is at it; biasDiagnose.py takes it for mu_fit too
+EDGE_FRAC = 1e-3
 
 
 def rlabel(r):
@@ -381,11 +384,10 @@ def others_frozen(params):
     return {i: sorted(every - set(p)) for i, p in enumerate(params)}
 
 
-def read_members(t2w, tag):
-    """(names of the envelope members in pdfindex order, per member the
-    names of its own floating shape parameters). The POI, the constrained
-    nuisances and the global observables are never counted as a member's,
-    so they are never frozen."""
+def open_ws(t2w):
+    """(file, its workspace "w") of a text2workspace output, Combine's
+    library loaded; stops if any of them is missing. The workspace lives as
+    long as the file: keep it open (or ROOT.SetOwnership(f, False))."""
     if not pdefs.load_combine(quiet=True):
         raise SystemExit("needs libHiggsAnalysisCombinedLimit: run inside "
                          "the Combine container")
@@ -395,6 +397,22 @@ def read_members(t2w, tag):
     w = f.Get("w")
     if not w:
         raise SystemExit(f"{t2w}: no workspace 'w'")
+    return f, w
+
+
+def constrained_nuisances(w):
+    """The names of the constrained nuisances: those with a global
+    observable <name>_In."""
+    globs = model_set(w, "globalObservables")
+    return {n for n in model_set(w, "nuisances") if f"{n}_In" in globs}
+
+
+def read_members(t2w, tag):
+    """(names of the envelope members in pdfindex order, per member the
+    names of its own floating shape parameters). The POI, the constrained
+    nuisances and the global observables are never counted as a member's,
+    so they are never frozen."""
+    f, w = open_ws(t2w)
     multi = find_multipdf(w, tag)
     pdfs = [multi.getPdf(i) for i in range(multi.getNumPdfs())]
     names = [p.GetName() for p in pdfs]
@@ -415,17 +433,12 @@ def fit_tracked(t2w, frozen):
     global observables or the frozen ones), for Combine's
     --trackParameters, and the number the chi2 counts as fitted (the
     unconstrained ones, plus r)."""
-    if not pdefs.load_combine(quiet=True):
-        raise SystemExit("needs libHiggsAnalysisCombinedLimit: run inside "
-                         "the Combine container")
-    f = ROOT.TFile.Open(t2w)
-    w = f.Get("w")
+    f, w = open_ws(t2w)
     model = w.pdf("model_s")
     obs = w.set("observables")
     globs = model_set(w, "globalObservables")
     pois = model_set(w, "POI")
-    constrained = {n for n in model_set(w, "nuisances")
-                   if f"{n}_In" in globs}
+    constrained = constrained_nuisances(w)
     floating = sorted(v.GetName() for v in model.getParameters(obs)
                       if v.InheritsFrom("RooRealVar") and not v.isConstant()
                       and v.GetName() not in globs | pois | {"MH"})
@@ -537,6 +550,31 @@ def asimov_rrange(t2w, r_inj, outdir, extra, dry, label="",
                    r_inj), "asimov"
 
 
+def gen_cmd(t2w, ntoys, seed, r_inj, setp, freeze, name, extra):
+    """combine -M GenerateOnly: ntoys toys at r = r_inj, with
+    --setParameters setp and --freezeParameters freeze."""
+    return ["combine", "-M", "GenerateOnly", "-d", t2w, "-m", "%g" % MH,
+            "-t", str(ntoys), "-s", str(seed), "--saveToys",
+            "--expectSignal", "%g" % r_inj, "--setParameters", setp,
+            "--freezeParameters", freeze, "-n", name] + extra
+
+
+def fit_cmd(t2w, toys, ntoys, seed, opts, name, extra):
+    """combine -M MultiDimFit of the toys file `toys`, --algo singles on r,
+    `opts` its parameter settings."""
+    return (["combine", "-M", "MultiDimFit", "-d", t2w, "-m", "%g" % MH,
+             "-t", str(ntoys), "-s", str(seed), "--toysFile", toys,
+             "-P", "r", "--algo", "singles", "--floatOtherPOIs", "1"]
+            + opts + ["-n", name] + COMBINE_FIT_OPTS + extra)
+
+
+def fit_stem(stem, ifit):
+    """The fit output's stem of the toys `stem` (gen<i>_<r>_s<seed>):
+    itself with the index floating (ifit None), gen<i>_fit<ifit>_... with
+    it frozen to member ifit."""
+    return stem if ifit is None else stem.replace("_", f"_fit{ifit}_", 1)
+
+
 def gen_toys(t2w, tag, igen, r_inj, ntoys, seed, outdir, extra, force, dry):
     """`ntoys` toys from member igen (pdfindex frozen to it), r = r_inj.
     Returns (stem, toys file or None). An existing file is reused, unless
@@ -546,12 +584,8 @@ def gen_toys(t2w, tag, igen, r_inj, ntoys, seed, outdir, extra, force, dry):
     toys = os.path.join(outdir, f"toys_{stem}.root")
     if os.path.isfile(toys) and not force:
         return stem, toys
-    gen = ["combine", "-M", "GenerateOnly", "-d", t2w, "-m", "%g" % MH,
-           "-t", str(ntoys), "-s", str(seed), "--saveToys",
-           "--expectSignal", "%g" % r_inj,
-           "--setParameters", f"{idx}={igen},r={r_inj:g}",
-           "--freezeParameters", f"{idx},MH",
-           "-n", f"_toys_{stem}"] + extra
+    gen = gen_cmd(t2w, ntoys, seed, r_inj, f"{idx}={igen},r={r_inj:g}",
+                  f"{idx},MH", f"_toys_{stem}", extra)
     log = os.path.join(outdir, "logs", f"toys_{stem}.log")
     if not (run_cmd(gen, outdir, log, dry)
             and take_output(outdir, f"_toys_{stem}", "GenerateOnly", toys,
@@ -581,7 +615,7 @@ def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
     Minuit2's VariableMetricBuilder then aborts the job on an assertion
     (s0.IsValid()), taking every toy of the job with it."""
     idx = f"pdfindex_{tag}"
-    fstem = stem if ifit is None else stem.replace("_", f"_fit{ifit}_", 1)
+    fstem = fit_stem(stem, ifit)
     if ifit is None:
         index = ["--saveSpecifiedIndex", idx,
                  "--setParameters", "r=%g" % r_inj,
@@ -591,11 +625,9 @@ def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
                  "--freezeParameters", frozen_list(idx, freeze)]
         if track:
             index += ["--trackParameters", ",".join(track)]
-    fitc = (["combine", "-M", "MultiDimFit", "-d", t2w, "-m", "%g" % MH,
-             "-t", str(ntoys), "-s", str(seed), "--toysFile", toys,
-             "-P", "r", "--algo", "singles", "--floatOtherPOIs", "1",
-             "--setParameterRanges", "r=%g,%g" % tuple(rrange)]
-            + index + ["-n", f"_fit_{fstem}"] + COMBINE_FIT_OPTS + extra)
+    fitc = fit_cmd(t2w, toys, ntoys, seed,
+                   ["--setParameterRanges", "r=%g,%g" % tuple(rrange)]
+                   + index, f"_fit_{fstem}", extra)
     fit = os.path.join(outdir, f"fit_{fstem}.root")
     log = os.path.join(outdir, "logs", f"fit_{fstem}.log")
     ok = (run_cmd(fitc, outdir, log, dry)
@@ -614,7 +646,7 @@ def toy_job(t2w, tag, igen, r_inj, rrange, ntoys, seed, outdir, extra,
     todo = [None] if fits is None else list(fits)
 
     def out(ifit):
-        f = stem if ifit is None else stem.replace("_", f"_fit{ifit}_", 1)
+        f = fit_stem(stem, ifit)
         return f, os.path.join(outdir, f"fit_{f}.root")
     if not force:
         done = [(f, "exists") for f, path in map(out, todo)
@@ -796,12 +828,9 @@ def run_tag(tag, args):
         for igen in range(len(names)):
             for n, seed in toy_chunks(args, igen):
                 for ifit in ([None] if fits is None else fits):
-                    fs = (f"gen{igen}_{key}_s{seed}" if ifit is None else
-                          f"gen{igen}_fit{ifit}_{key}_s{seed}")
-                    meta["ntoys"][fs] = n
-                jobs.append((t2w, tag, igen, r_inj, rrange, n, seed, outdir,
-                             extra, args.force, args.dry_run, fits, frozen,
-                             tracked))
+                    meta["ntoys"][fit_stem(f"gen{igen}_{key}_s{seed}",
+                                           ifit)] = n
+                jobs.append((igen, r_inj, rrange, n, seed))
     if frozen is not None:    # for the --only fit tasks
         meta["frozen"] = {str(i): list(v) for i, v in frozen.items()}
     if tracked is not None:
@@ -823,15 +852,19 @@ def run_tag(tag, args):
                 if st not in ("done", "exists"):
                     print(f"  significance with "
                           f"{short_name(names[ifit], tag)}: {st}")
-        if prepare:              # the toys only, for the --only fit tasks
-            def gen(j):
-                stem, toys = gen_toys(*j[:4], j[5], j[6], j[7], j[8],
-                                      j[9], j[10])
-                return [(stem, "generated" if toys else
-                         "generation failed")]
-            work = gen
-        else:
-            work = lambda j: toy_job(*j)
+
+        def gen(job):           # the toys only, for the --only fit tasks
+            igen, r_inj, _, ntoys, seed = job
+            stem, toys = gen_toys(t2w, tag, igen, r_inj, ntoys, seed,
+                                  outdir, extra, args.force, args.dry_run)
+            return [(stem, "generated" if toys else "generation failed")]
+
+        def fit(job):
+            igen, r_inj, rrange, ntoys, seed = job
+            return toy_job(t2w, tag, igen, r_inj, rrange, ntoys, seed,
+                           outdir, extra, args.force, args.dry_run, fits,
+                           frozen, tracked)
+        work = gen if prepare else fit
         for res in pool.map(work, jobs):
             for stem, st in res:
                 status.setdefault(st, []).append(stem)
@@ -895,8 +928,7 @@ def run_fit_task(tag, args):
         for n, seed in toy_chunks(args, igen):
             stem = f"gen{igen}_{key}_s{seed}"
             toys = os.path.join(outdir, f"toys_{stem}.root")
-            fstem = stem if ifit is None else stem.replace(
-                "_", f"_fit{ifit}_", 1)
+            fstem = fit_stem(stem, ifit)
             if os.path.isfile(os.path.join(outdir, f"fit_{fstem}.root")) \
                     and not args.force:
                 st = "exists"
@@ -931,12 +963,8 @@ _CHANNELS = {}
 def gof_channel(t2w, tag):
     """(toyGof.Channel, pdfindex) of the workspace, loaded once."""
     if t2w not in _CHANNELS:
-        if not pdefs.load_combine(quiet=True):
-            raise SystemExit("needs libHiggsAnalysisCombinedLimit: run "
-                             "inside the Combine container")
-        f = ROOT.TFile.Open(t2w)
+        f, w = open_ws(t2w)
         ROOT.SetOwnership(f, False)         # keep the workspace alive
-        w = f.Get("w")
         multi = find_multipdf(w, tag)
         add = toyGof.find_add(w.pdf("model_s"), multi)
         xs = [v for v in w.set("observables")
@@ -1003,11 +1031,17 @@ def collect_pulls(files, r_inj, rrange, index_name, requested):
     """Pulls from all fit files of one (member, r_inj), with the reasons the
     other toys were dropped. `requested` maps a file's stem to the toys its
     job generated, so a toy whose fit wrote no row still counts as failed."""
-    edge = 1e-3 * (rrange[1] - rrange[0])
+    return pulls_of({path: read_singles(path, index_name) for path in files},
+                    r_inj, rrange, requested)
+
+
+def pulls_of(rows, r_inj, rrange, requested):
+    """collect_pulls of the fit files already read: rows = {path:
+    read_singles(path)}."""
+    edge = EDGE_FRAC * (rrange[1] - rrange[0])
     pulls, dr, chosen = [], [], {}
     drop = {"no_fit": 0, "no_interval": 0, "at_r_boundary": 0}
-    for path in files:
-        toys = read_singles(path, index_name)
+    for path, toys in rows.items():
         stem = os.path.basename(path)[len("fit_"):-len(".root")]
         drop["no_fit"] += max(requested.get(stem, 0) - len(toys), 0)
         for toy in toys.values():
@@ -1367,11 +1401,33 @@ def collect_member(outdir, prefix, r_inj, rrange, index_name, requested,
 
 def read_meta(tag, args):
     outdir = tag_outdir(tag, args)
+    return outdir, load_meta(outdir, tag)
+
+
+def load_meta(outdir, title):
+    """outdir's meta.json, or None (said so under `title`)"""
     meta_path = os.path.join(outdir, "meta.json")
     if not os.path.isfile(meta_path):
-        print(f"\n=== {tag} === no {meta_path}; run the toys first")
-        return outdir, None
-    return outdir, read_json(meta_path)
+        print(f"\n=== {title} === no {meta_path}; run the toys first")
+        return None
+    return read_json(meta_path)
+
+
+def report_plotdir(args, category):
+    plotdir = os.path.join(args.plotdir, category)
+    os.makedirs(plotdir, exist_ok=True)
+    return plotdir
+
+
+def toy_rranges(meta, tag, args):
+    """(r_inj, its file label, the r range of its toy fits) per --inject
+    value with toys"""
+    for r_inj in args.inject:
+        key = rlabel(r_inj)
+        if key not in meta["rrange"]:
+            print(f"\n=== {tag}, r = {r_inj:g} === no toys")
+            continue
+        yield r_inj, key, meta["rrange"][key]
 
 
 def report_tag(tag, args):
@@ -1382,17 +1438,10 @@ def report_tag(tag, args):
         return {}
     names = [short_name(n, tag) for n in meta["envelope"]]
     index_name = f"pdfindex_{tag}"
-    category = tag.split("_")[0]
-    plotdir = os.path.join(args.plotdir, category)
-    os.makedirs(plotdir, exist_ok=True)
+    plotdir = report_plotdir(args, tag.split("_")[0])
 
     out = {}
-    for r_inj in args.inject:
-        key = rlabel(r_inj)
-        if key not in meta["rrange"]:
-            print(f"\n=== {tag}, r = {r_inj:g} === no toys")
-            continue
-        rrange = meta["rrange"][key]
+    for r_inj, key, rrange in toy_rranges(meta, tag, args):
         results = {}
         for igen, gen in enumerate(names):
             s, pulls = collect_member(outdir, f"gen{igen}_{key}", r_inj,
@@ -1431,19 +1480,12 @@ def report_single(tag, args):
         return {}
     names = [short_name(n, tag) for n in meta["envelope"]]
     fits = meta.get("fits", list(range(len(names))))
-    category = tag.split("_")[0]
-    plotdir = os.path.join(args.plotdir, category)
-    os.makedirs(plotdir, exist_ok=True)
+    plotdir = report_plotdir(args, tag.split("_")[0])
     signif = {names[j]: read_significance(
         os.path.join(outdir, f"sig_fit{j}.root")) for j in fits}
 
     out = {}
-    for r_inj in args.inject:
-        key = rlabel(r_inj)
-        if key not in meta["rrange"]:
-            print(f"\n=== {tag}, r = {r_inj:g} === no toys")
-            continue
-        rrange = meta["rrange"][key]
+    for r_inj, key, rrange in toy_rranges(meta, tag, args):
         matrix = {}               # fit -> truth -> summary
         for j in fits:
             row = {}
@@ -1602,7 +1644,7 @@ def single_by_family(by_bin):
     """{truth family: {fit family: {bin: cell summary}}} from the
     --mode single reports of several bins. The F-test order of a family
     can differ from bin to bin, so the bins are matched by family."""
-    fam_of = member_family()
+    fam_of = pdefs.FAMILY_OF
     out = {}
     for b, summary in by_bin.items():
         for fit, row in summary["matrix"].items():
@@ -1614,7 +1656,7 @@ def single_by_family(by_bin):
 
 def family_orders(by_bin):
     """{family: [its member's order in each bin, None where absent]}"""
-    fam_of = member_family()
+    fam_of = pdefs.FAMILY_OF
     out = {}
     for i, summary in enumerate(by_bin.values()):
         names = set(summary["matrix"]) | {
@@ -1996,15 +2038,10 @@ def signal_opts(test):
             "--PO", f"map=^(?!{test}/).*/(?!bkg).*$:0"]
 
 
-def member_family():
-    """bern5 -> bernstein: every member's family"""
-    return {m: fam for fam, ms in pdefs.BKG_FAMILIES.items() for m in ms}
-
-
 def family_indices(t2w, tags):
     """{family: {tag: pdfindex}} for the families every bin has, from the
     *_families workspace (each bin's multipdf, pdfindex_<tag>)."""
-    fam_of = member_family()
+    fam_of = pdefs.FAMILY_OF
     per_bin = {}
     for tag in tags:
         names = [short_name(n, tag) for n in read_envelope(t2w, tag)]
@@ -2033,24 +2070,19 @@ def core_job(gen_t2w, fit_t2w, stem, truth_idx, index, r_inj, rrange,
     if force or not os.path.isfile(toys):
         setp = ",".join([f"r={r_inj:g}"] + [f"{k}={v}" for k, v in
                                            truth_idx.items()])
-        gen = ["combine", "-M", "GenerateOnly", "-d", gen_t2w, "-m", "%g" % MH,
-               "-t", str(ntoys), "-s", str(seed), "--saveToys",
-               "--expectSignal", "%g" % r_inj, "--setParameters", setp,
-               "--freezeParameters", ",".join(list(truth_idx) + ["MH"]),
-               "-n", f"_toys_{stem}"] + extra
+        gen = gen_cmd(gen_t2w, ntoys, seed, r_inj, setp,
+                      ",".join(list(truth_idx) + ["MH"]), f"_toys_{stem}",
+                      extra)
         if not (run_cmd(gen, outdir, os.path.join(logs, f"toys_{stem}.log"),
                         dry)
                 and take_output(outdir, f"_toys_{stem}", "GenerateOnly",
                                 toys, dry)):
             return stem, "generation failed"
-    fitc = (["combine", "-M", "MultiDimFit", "-d", fit_t2w, "-m", "%g" % MH,
-             "-t", str(ntoys), "-s", str(seed), "--toysFile", toys,
-             "-P", "r", "--algo", "singles", "--floatOtherPOIs", "1",
-             "--saveSpecifiedIndex", index,
-             "--setParameters", "r=%g" % r_inj,
-             "--setParameterRanges", "r=%g,%g" % tuple(rrange),
-             "--freezeParameters", "MH", "-n", f"_fit_{stem}"]
-            + COMBINE_FIT_OPTS + extra)
+    fitc = fit_cmd(fit_t2w, toys, ntoys, seed,
+                   ["--saveSpecifiedIndex", index,
+                    "--setParameters", "r=%g" % r_inj,
+                    "--setParameterRanges", "r=%g,%g" % tuple(rrange),
+                    "--freezeParameters", "MH"], f"_fit_{stem}", extra)
     if not (run_cmd(fitc, outdir, os.path.join(logs, f"fit_{stem}.log"), dry)
             and take_output(outdir, f"_fit_{stem}", "MultiDimFit", fit, dry)):
         return stem, "fit failed"
@@ -2154,15 +2186,11 @@ def report_core(category, args):
     """Bias per test and truth family; the core-PDF passes if every
     |Bias| < threshold."""
     outdir = core_outdir(category, args)
-    meta_path = os.path.join(outdir, "meta.json")
-    if not os.path.isfile(meta_path):
-        print(f"\n=== {category} core-PDF === no {meta_path}; run the toys "
-              "first")
+    meta = load_meta(outdir, f"{category} core-PDF")
+    if meta is None:
         return {}
-    meta = read_json(meta_path)
     name, cores = meta["name"], meta["core_members"]
-    plotdir = os.path.join(args.plotdir, category)
-    os.makedirs(plotdir, exist_ok=True)
+    plotdir = report_plotdir(args, category)
     out = {}
     for r_inj in args.inject:
         key = rlabel(r_inj)
@@ -2338,35 +2366,31 @@ def main():
             run_tag(tag, args)
     if args.only in (None, "report") and not args.dry_run:
         reports = {tag: report_tag(tag, args) for tag in tags}
-        if len(args.bins) > 1 and args.mode == "single":
-            for cat in args.category:
-                for r_inj in args.inject:
-                    key = rlabel(r_inj)
-                    by_bin = {b: reports[f"{cat}_{b}_{args.year}"][key]
-                              for b in args.bins
-                              if key in reports[f"{cat}_{b}_{args.year}"]}
-                    if len(by_bin) < 2:
-                        continue
-                    plot_single_bins(
-                        by_bin, f"{cat}, {args.year}", r_inj,
-                        args.threshold, args.metric,
-                        os.path.join(args.plotdir, cat,
-                                     f"bias_{cat}_{args.year}_{key}"
-                                     "_single_bins"), args.pdf)
-        if len(args.bins) > 1 and args.mode == "envelope":
-            for cat in args.category:
-                for r_inj in args.inject:
-                    key = rlabel(r_inj)
-                    by_bin = {b: reports[f"{cat}_{b}_{args.year}"][key]
-                              for b in args.bins
-                              if key in reports[f"{cat}_{b}_{args.year}"]}
-                    if len(by_bin) > 1:
-                        plot_summary_bins(
-                            by_bin, f"{cat}, {args.year}", r_inj,
-                            args.threshold,
-                            os.path.join(args.plotdir, cat,
-                                         f"bias_{cat}_{args.year}_{key}"
-                                         "_summary_bins"), args.pdf)
+        if len(args.bins) > 1:
+            plot_bins(reports, args)
+
+
+def plot_bins(reports, args):
+    """The bins side by side, per category and r_inj with two bins or more:
+    the --mode single Bias per family, or the --mode envelope summaries."""
+    for cat in args.category:
+        for r_inj in args.inject:
+            key = rlabel(r_inj)
+            by_bin = {b: reports[f"{cat}_{b}_{args.year}"][key]
+                      for b in args.bins
+                      if key in reports[f"{cat}_{b}_{args.year}"]}
+            if len(by_bin) < 2:
+                continue
+            title = f"{cat}, {args.year}"
+            outbase = os.path.join(args.plotdir, cat,
+                                   f"bias_{cat}_{args.year}_{key}")
+            if args.mode == "single":
+                plot_single_bins(by_bin, title, r_inj, args.threshold,
+                                 args.metric, outbase + "_single_bins",
+                                 args.pdf)
+            else:
+                plot_summary_bins(by_bin, title, r_inj, args.threshold,
+                                  outbase + "_summary_bins", args.pdf)
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@ functions work in conda, in the Combine container and in Combine, as for
 dyCore.py.
 """
 
+import functools
 import math
 
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
@@ -115,19 +116,43 @@ def bernstein(u, coefs):
     return "(" + "+".join(terms) + ")"
 
 
+def window_u(x):
+    """x's window mapped onto [0, 1], as a formula term in @0."""
+    lo, hi = x.getMin(), x.getMax()
+    return f"((@0-{lo!r})/{hi - lo!r})"
+
+
+def add_var(params, tag, key, init, rng, step):
+    """RooRealVar <key>_<tag>, stored as params[key]."""
+    params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
+    v.setError(step)        # Minuit's first step
+    return v
+
+
+def bern_products(x, tag, name, shape, base, bern, u):
+    """{<name>n: shape x Bern_n} for n = 1..len(bern), as RooGenericPdfs
+    <name>n_<tag>. base: the formula's leading arguments (x first, as @0,
+    then any of `shape`'s parameters); bern: c1, c2, ... after them."""
+    pdfs = {}
+    for n in range(1, len(bern) + 1):
+        args = RooArgList()
+        for v in list(base) + bern[:n]:
+            args.add(v)
+        coefs = ["1.0"] + [f"@{len(base) + i}" for i in range(n)]
+        pdfs[f"{name}{n}"] = RooGenericPdf(
+            f"{name}{n}_{tag}", f"{name}{n}",
+            f"{shape}*{bernstein(u, coefs)}", args)
+    return pdfs
+
+
 def create_pdfs(x, tag):
     """Every bwz / bwzbern / bwzgamma / bwzredux candidate in x.
 
     Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
     """
     lo, hi = x.getMin(), x.getMax()
-    u = f"((@0-{lo!r})/{hi - lo!r})"
     params, pdfs = {}, {}
-
-    def var(key, init, rng, step):
-        params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
-        v.setError(step)        # Minuit's first step
-        return v
+    var = functools.partial(add_var, params, tag)
 
     # ---- BWZ (5.4) and BWZ x Bern_n (5.1) ------------------------------
     a = var("bwzbern_a", A_INIT, A_RANGE, A_STEP)
@@ -135,14 +160,8 @@ def create_pdfs(x, tag):
             for k in range(1, MAX_ORDER + 1)]
     pdfs["bwz"] = RooGenericPdf(f"bwz_{tag}", "bwz", _bw("@0", "@1*@0"),
                                 RooArgList(x, a))
-    for n in range(1, MAX_ORDER + 1):
-        args = RooArgList(x, a)
-        for v in bern[:n]:
-            args.add(v)
-        coefs = ["1.0"] + [f"@{i + 2}" for i in range(n)]
-        pdfs[f"bwzbern{n}"] = RooGenericPdf(
-            f"bwzbern{n}_{tag}", f"bwzbern{n}",
-            f"{_bw('@0', '@1*@0')}*{bernstein(u, coefs)}", args)
+    pdfs.update(bern_products(x, tag, "bwzbern", _bw("@0", "@1*@0"),
+                              [x, a], bern, window_u(x)))
 
     # ---- BWZGamma (5.2) ------------------------------------------------
     a = var("bwzgamma_a", A_INIT, A_RANGE, A_STEP)

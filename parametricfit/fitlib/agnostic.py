@@ -38,9 +38,12 @@ starts at landbern1:
     landbern   landbern1 ... landbern4         c1..cn        (n)
 """
 
-from ROOT import RooArgList, RooGenericPdf, RooRealVar
+import functools
 
-from .bwz import BERN_INIT, BERN_RANGE, BERN_STEP, bernstein
+from ROOT import RooArgList, RooGenericPdf
+
+from .bwz import (BERN_INIT, BERN_RANGE, BERN_STEP, add_var, bern_products,
+                  window_u)
 from .dyCore import MZ
 
 MREF = 125.0
@@ -64,14 +67,8 @@ def create_pdfs(x, tag):
 
     Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
     """
-    lo, hi = x.getMin(), x.getMax()
-    u = f"((@0-{lo!r})/{hi - lo!r})"
     params, pdfs = {}, {}
-
-    def var(key, init, rng, step):
-        params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
-        v.setError(step)        # Minuit's first step
-        return v
+    var = functools.partial(add_var, params, tag)
 
     # ---- exponential + constant (5.9) ----------------------------------
     f = var("expconst_f", F_INIT, F_RANGE, F_STEP)
@@ -93,12 +90,6 @@ def create_pdfs(x, tag):
     bern = [var(f"landbern_c{k}", BERN_INIT, BERN_RANGE, BERN_STEP)
             for k in range(1, MAX_ORDER + 1)]
     landau = f"TMath::Landau(@0,{MZ!r},{S_FIXED!r})"
-    for n in range(1, MAX_ORDER + 1):
-        args = RooArgList(x)
-        for v in bern[:n]:
-            args.add(v)
-        coefs = ["1.0"] + [f"@{k}" for k in range(1, n + 1)]
-        pdfs[f"landbern{n}"] = RooGenericPdf(
-            f"landbern{n}_{tag}", f"landbern{n}",
-            f"{landau}*{bernstein(u, coefs)}", args)
+    pdfs.update(bern_products(x, tag, "landbern", landau, [x], bern,
+                              window_u(x)))
     return pdfs, params

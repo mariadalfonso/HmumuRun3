@@ -60,6 +60,7 @@ import subprocess
 import sys
 
 from fitlib import bdtBins, config, corePdf
+from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -82,7 +83,7 @@ def in_container():
 
 def suffix(args):
     """'' for the envelope, '_families' or '_core' for --members"""
-    return "" if args.members == "envelope" else f"_{args.members}"
+    return mws.MEMBERS_SUFFIX[args.members]
 
 
 def chain_name(args):
@@ -134,25 +135,12 @@ def bern_orders(args):
     for tag in tags(args):
         path = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
         if os.path.isfile(path):        # not before the fits (--dry-run)
-            recs.append(read_json(path))
+            recs.append(mws.read_json(path))
 
-    def usable(rec, nm):
-        c = rec["candidates"].get(nm)
-        gof = rec["provenance"].get("gof_threshold", 0.0)
-        return c is not None and c.get("pvalue", 1.0) > gof
-
-    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
-    fixed = {}
-    for it in args.order:
-        fam, _, n = it.partition("=")
-        if fam not in orderable or not n.isdigit():
-            raise SystemExit(f"--order {it}: want FAMILY=N, FAMILY one of "
-                             f"{', '.join(orderable)}")
-        try:
-            pdefs.family_member(fam, int(n))
-        except ValueError as exc:
-            raise SystemExit(f"--order {it}: {exc}")
-        fixed[fam] = int(n)
+    try:
+        fixed = mws.parse_orders(args.order)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     out = {}
     for fam in pdefs.bern_families() + [f for f in fixed
                                         if f not in pdefs.bern_families()]:
@@ -170,7 +158,8 @@ def bern_orders(args):
             orders = sorted({pdefs.member_order(m)
                              for m in pdefs.BKG_FAMILIES[fam]}, reverse=True)
             good = [o for o in orders if all(
-                usable(r, pdefs.family_member(fam, o)) for r in have)]
+                mws.passes_gof(r, pdefs.family_member(fam, o))
+                for r in have)]
             ok_picks = [o for o in sorted(set(picks), reverse=True)
                         if o in good]
             if ok_picks:
@@ -273,11 +262,6 @@ def text2workspace(args):
 # yields
 # ---------------------------------------------------------------------------
 
-def read_json(path):
-    with open(path) as fh:
-        return json.load(fh)
-
-
 def signal_yields(rec):
     """{mode: yield} and the window, from a Signal_<tag>_params.json. JSONs
     written before sigFit.py saved 'yields' are summed from the fits."""
@@ -298,7 +282,7 @@ def check_inputs(args):
         for nm in names:
             path = os.path.join(args.wsdir, nm)
             if os.path.isfile(path):
-                bdtBins.check_selection(read_json(path)["provenance"],
+                bdtBins.check_selection(mws.read_json(path)["provenance"],
                                         args.category, b, nm)
     print(f"BDT cuts : {bdtBins.SELMVA_SOURCE.get(args.category)}")
 
@@ -315,7 +299,7 @@ def write_yields(args):
                           f"Bkg_{tag}_params.json")
         entry = {}
         if os.path.isfile(sj):
-            srec = read_json(sj)
+            srec = mws.read_json(sj)
             by_mode, window = signal_yields(srec)
             out.setdefault("lumi_fb", sum(srec["provenance"]["lumi"].values()))
             entry["signal"] = {"by_mode": by_mode,
@@ -325,7 +309,7 @@ def write_yields(args):
             for s, v in by_mode.items():
                 tot_sig[s] = tot_sig.get(s, 0.0) + v
         if os.path.isfile(bj):
-            brec = read_json(bj)
+            brec = mws.read_json(bj)
             norm = brec["normalization"]
             entry["background"] = {
                 # blinded: the sideband count extrapolated over the window

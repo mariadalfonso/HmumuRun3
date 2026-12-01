@@ -186,6 +186,8 @@ BKG_FAMILIES = {
     **agnostic.FAMILIES,                # expconst, powconst, landbern
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
 }
+# {member: family}
+FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
 # The default candidates of bkgFit.py: the families of the Run 2 H->mumu
 # analysis note, Sec. 5.3, the physics-inspired 5.1-5.5 and the agnostic
@@ -247,9 +249,8 @@ BERN_COEFFICIENTS = "squared"
 def bern_members(names):
     """The members of `names` that have Bernstein parameters (order >= 1
     of a Bernstein family: not bwz)."""
-    fam_of = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
     bern = set(bern_families())
-    return [n for n in names if fam_of.get(n) in bern and member_order(n)]
+    return [n for n in names if FAMILY_OF.get(n) in bern and member_order(n)]
 
 
 def check_bern_coefficients(prov, names, source):
@@ -327,7 +328,7 @@ def model_label(name):
     unknown names as given."""
     if name in MEMBER_LABEL:
         return MEMBER_LABEL[name]
-    fam = next((f for f, ms in BKG_FAMILIES.items() if name in ms), None)
+    fam = FAMILY_OF.get(name)
     if fam not in FAMILY_LABEL:
         return name
     return FAMILY_LABEL[fam].format(n=name[len(name.rstrip("0123456789")):])

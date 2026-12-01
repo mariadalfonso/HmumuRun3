@@ -66,6 +66,10 @@ def read_json(path):
         return json.load(fh)
 
 
+# file-name suffix of each --members choice
+MEMBERS_SUFFIX = {"envelope": "", "families": "_families", "core": "_core"}
+
+
 def observable(category, window):
     """The mass observable, named as sigFit.py, bkgFit.py and bwsHrare.py
     expect."""
@@ -125,8 +129,12 @@ def build_signal(category, tag, sigjson, wsfile):
     print(f"wrote {wsfile}")
 
 
-# file-name suffix of each --members choice
-MEMBERS_SUFFIX = {"envelope": "", "families": "_families", "core": "_core"}
+def passes_gof(rec, name):
+    """True if candidate `name` of a bkgFit.py JSON converged and passes
+    its goodness of fit (JSONs without a p-value or threshold pass)."""
+    c = rec["candidates"].get(name)
+    gof = rec["provenance"].get("gof_threshold", 0.0)
+    return c is not None and c.get("pvalue", 1.0) > gof
 
 
 def bkg_members(rec, members, orders=None, source="", lowest=False):
@@ -149,8 +157,7 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
     choice = dict(rec["family_choice"])
     if lowest:
         for fam, pick in choice.items():
-            ok = [m for m in pdefs.BKG_FAMILIES[fam]
-                  if m in cand and cand[m].get("pvalue", 1.0) > gof]
+            ok = [m for m in pdefs.BKG_FAMILIES[fam] if passes_gof(rec, m)]
             low = min(ok, key=pdefs.member_order)   # the pick is in ok
             print(f"  lowest   : {fam:<12} {low:<10} (F-test pick {pick}, "
                   f"GOF p={cand[low].get('pvalue', float('nan')):.4f})")
@@ -160,15 +167,15 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
             continue                    # no pick in this bin
         nm = pdefs.family_member(fam, n)
         why = ("no converged fit" if nm not in cand else
-               "GOF p=%.4f <= %g" % (cand[nm]["pvalue"], gof)
-               if cand[nm].get("pvalue", 1.0) <= gof else None)
+               None if passes_gof(rec, nm) else
+               "GOF p=%.4f <= %g" % (cand[nm]["pvalue"], gof))
         if why:
             print(f"  !! --order {fam}={n}: {nm} has {why} in "
                   f"{source or 'the JSON'}; {fam} left out of this bin")
             del choice[fam]
             continue
         choice[fam] = nm
-    fam_of = {m: f for f, ms in pdefs.BKG_FAMILIES.items() for m in ms}
+    fam_of = pdefs.FAMILY_OF
     env = [choice[fam_of[n]] if fam_of.get(n) in choice else n
            for n in env if fam_of.get(n) in choice or n not in fam_of]
     rest = sorted({nm for nm in choice.values() if nm not in env},
@@ -272,14 +279,21 @@ def write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names, note):
     print(f"wrote {wsfile}")
 
 
-def parse_orders(items, ap):
-    """["fewzbern=3"] -> {"fewzbern": 3}"""
+def parse_orders(items):
+    """["fewzbern=3"] -> {"fewzbern": 3}, for --order here and in
+    buildWorkspace.py. ValueError unless FAMILY has several orders and
+    order N is one of them."""
+    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
     out = {}
     for it in items:
         fam, _, n = it.partition("=")
-        if fam not in pdefs.BKG_FAMILIES or not n.isdigit():
-            ap.error(f"--order {it}: want FAMILY=N, FAMILY one of "
-                     f"{', '.join(pdefs.BKG_FAMILIES)}")
+        if fam not in orderable or not n.isdigit():
+            raise ValueError(f"--order {it}: want FAMILY=N, FAMILY one of "
+                             f"{', '.join(orderable)}")
+        try:
+            pdefs.family_member(fam, int(n))
+        except ValueError as exc:
+            raise ValueError(f"--order {it}: {exc}")
         out[fam] = int(n)
     return out
 
@@ -313,7 +327,10 @@ def main():
                          "its F-test pick")
     args = ap.parse_args()
     args.wsdir = args.wsdir or config.default_wsdir(args.year)
-    orders = parse_orders(args.order, ap)
+    try:
+        orders = parse_orders(args.order)
+    except ValueError as exc:
+        ap.error(str(exc))
     if orders and args.members != "families":
         ap.error("--order needs --members families")
     if args.lowest and (args.members != "families" or orders):
@@ -334,17 +351,16 @@ def main():
                      os.path.join(args.wsdir, f"Signal_{tag}_workspace.root"))
     if args.only != "signal":
         print("\n--- background ---")
-        sfx = MEMBERS_SUFFIX[args.members]
-        wsfile = os.path.join(args.wsdir, f"Bkg_{tag}{sfx}_workspace.root")
+        wsfile = os.path.join(args.wsdir, f"Bkg_{tag}{MEMBERS_SUFFIX[args.members]}"
+                              "_workspace.root")
+        bkgjson = os.path.join(args.wsdir, f"Bkg_{tag}_core_params.json"
+                               if args.members == "core" else
+                               f"Bkg_{tag}_params.json")
         if args.members == "core":
-            build_core_bkg(args.category, tag, os.path.join(
-                args.wsdir, f"Bkg_{tag}_core_params.json"), args.wsdir,
-                wsfile)
+            build_core_bkg(args.category, tag, bkgjson, args.wsdir, wsfile)
         else:
-            build_bkg(args.category, tag,
-                      os.path.join(args.wsdir, f"Bkg_{tag}_params.json"),
-                      args.wsdir, wsfile, args.members, orders,
-                      args.lowest)
+            build_bkg(args.category, tag, bkgjson, args.wsdir, wsfile,
+                      args.members, orders, args.lowest)
 
 
 if __name__ == "__main__":
