@@ -55,10 +55,6 @@ from . import pdfDefinitions as pdefs
 CORES = ["bwzredux3", "fewzbern3", "exp2"]
 POSITIVE_RANGE = (0.0, 10.0)        # Bernstein coefficients of the SMF
 SMF_INIT, SMF_RANGE, SMF_STEP = 1.0, POSITIVE_RANGE, 0.05
-# core parameters bounded to POSITIVE_RANGE. None any more: the FEWZ
-# core's Bernstein coefficients are squared (bwz.BERN_RANGE), so they are
-# never negative without a bound
-POSITIVE_PREFIXES = ()
 
 
 def core_tag(category, year):
@@ -88,11 +84,6 @@ def create_core(x, category, year, core):
         # of UNnormalised terms; pin it to the terms normalised over x, as
         # when the core is fitted alone (1.4% off for exp2 otherwise)
         pdf.fixCoefNormalization(ROOT.RooArgSet(x))
-    for p in keep["params"]:
-        if p.GetName().startswith(POSITIVE_PREFIXES):
-            p.setRange(*POSITIVE_RANGE)
-            p.setVal(min(max(p.getVal(), POSITIVE_RANGE[0]),
-                         POSITIVE_RANGE[1]))
     return pdf, keep
 
 

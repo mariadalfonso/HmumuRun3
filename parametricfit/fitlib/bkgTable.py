@@ -24,8 +24,6 @@ import ROOT
 from . import bdtBins, style
 from . import pdfDefinitions as pdefs
 
-ROOT.gROOT.SetBatch(True)
-
 # pixel sizes of the drawn table
 ROW_PX, HEAD_PX, LABEL_PX, CELL_PX = 30, 34, 120, 196
 TOP_PX, BOTTOM_PX, SIDE_PX = 40, 58, 16

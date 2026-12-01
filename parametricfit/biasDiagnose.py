@@ -104,15 +104,14 @@ class Model:
     x        the observable
     add      the channel's extended S+B RooAddPdf
     terms    [(pdf, yield, is_background)] of `add`
-    members  the RooMultiPdf's functions, in index order
     r        the signal strength
     fixed    the constrained nuisances and MH: fixed at nominal here
     """
 
     def __init__(self, w, x, add, terms, members, set_index, r, fixed,
                  names):
-        self.w, self.x, self.add, self.terms = w, x, add, terms
-        self.members, self.set_index, self.r = members, set_index, r
+        self.x, self.add, self.terms = x, add, terms
+        self.set_index, self.r = set_index, r
         self.fixed, self.names = fixed, names
         self.nset = ROOT.RooArgSet(x)
         params = bs.member_params(members, self.nset,
@@ -217,7 +216,7 @@ def asimov(model):
 
 def fit(model, data, minos=False):
     """S+B fit of the current function to data. Returns (status, mu,
-    Hesse error on mu, min NLL, MINOS errors (lo, hi) on mu). The MINOS
+    Hesse error on mu, MINOS errors (lo, hi) on mu). The MINOS
     errors are the likelihood crossings, 2 Delta NLL = 1 with the other
     parameters profiled, lo <= 0 <= hi: run only with minos=True (else
     None, None), and None for a side MINOS did not find."""
@@ -240,7 +239,7 @@ def fit(model, data, minos=False):
             lo = lo if lo < 0 else None
             hi = hi if hi > 0 else None
     res = m.save()
-    return (res.status(), model.r.getVal(), hesse, res.minNll(), (lo, hi))
+    return (res.status(), model.r.getVal(), hesse, (lo, hi))
 
 
 def side_error(mu, r_inj, minos_err, rrange):
@@ -318,7 +317,8 @@ def window_integral(xs, dens, step, lo=WINDOW[0], hi=WINDOW[1]):
 # ---------------------------------------------------------------------------
 
 def cell_results(outdir, prefix, r_inj, rrange, requested):
-    """Combine's fits of the cell: (pulls, every toy's mu_fit, summary)."""
+    """Combine's fits of the cell: (pulls, every toy's mu_fit, the dropped
+    toys {reason: count})."""
     files = sorted(glob.glob(os.path.join(outdir, f"fit_{prefix}_s*.root")))
     pulls, _, _, drop = bs.collect_pulls(files, r_inj, rrange, None,
                                          requested)
@@ -326,7 +326,7 @@ def cell_results(outdir, prefix, r_inj, rrange, requested):
     for path in files:
         mus += [t["best"] for t in bs.read_singles(path).values()
                 if "best" in t]
-    return pulls, mus, drop, len(files)
+    return pulls, mus, drop
 
 
 def cell_gof(outdir, prefix):
@@ -418,7 +418,7 @@ def draw_cell(d, outbase, pdf):
         p.SetBottomMargin(0.16)
         p.SetLeftMargin(0.16)
 
-    edges, centers = d["edges"], d["centers"]
+    edges = d["edges"]
     width = edges[1] - edges[0]
 
     # --- mass
@@ -646,9 +646,7 @@ def diagnose_tag(tag, args):
     lo, hi = x.getMin(), x.getMax()
     nplot = int(round((hi - lo) / args.plot_bin_width))
     edges = [lo + k * (hi - lo) / nplot for k in range(nplot + 1)]
-    centers = [0.5 * (a + b) for a, b in zip(edges[:-1], edges[1:])]
     xs, step = grid(lo, hi, nplot)
-    win_xs, win_step = grid(WINDOW[0], WINDOW[1], 1, nsub=200)
 
     category = tag.split("_")[0]
     sub = f"bias_diag_{tag}_{key}" + ("_asimov" if args.asimov else "")
@@ -698,7 +696,7 @@ def diagnose_tag(tag, args):
             model.select(j)
             model.r.setRange(*drange)
             model.r.setVal(args.inject)
-            status, mu, err, _, merr = fit(model, data, minos=True)
+            status, mu, err, merr = fit(model, data, minos=True)
             # the Bias's sigma_mu: the MINOS error facing mu_inj, as the
             # toys' pulls take it (Hesse only if MINOS found no crossing)
             sig, side = side_error(mu, args.inject, merr, drange)
@@ -713,7 +711,7 @@ def diagnose_tag(tag, args):
                       - window_integral(xs, truth_b, step))
             cmu = None if args.asimov else combine_mu(outdir, prefix, seed,
                                                        args.toy)
-            pulls, mus, drop, nfiles = cell_results(
+            pulls, mus, drop = cell_results(
                 outdir, prefix, args.inject, rrange, meta.get("ntoys", {}))
             gof = cell_gof(outdir, prefix)
             gof_all = toyGof.summarize_p(
@@ -761,7 +759,7 @@ def diagnose_tag(tag, args):
                 "S(#mu_{inj}) in %s: %.0f events" % (win, s_win),
             ] + gof_lines
             text = [t for t in text if t]
-            d = {"edges": edges, "centers": centers, "xs": xs,
+            d = {"edges": edges, "xs": xs,
                  "data": h.Clone(f"h_{i}_{j}"), "data_label": data_label,
                  "truth": truth, "fit": fitname, "r_inj": args.inject,
                  "dens_truth_b": truth_b, "dens_fit_sb": fit_sb,

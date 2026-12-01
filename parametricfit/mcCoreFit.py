@@ -53,9 +53,6 @@ from fitlib import bdtBins, config, dyCore, mcCore, style
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         merge_chi2_bins)
 
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
-
 CORE_RGB = {"mcexp": (42, 120, 214), "mcpow": (235, 104, 52),
             "mcdy": (27, 175, 122)}
 PLOT_BINS_PER_GEV = 1          # coarser than the fit, for a readable plot

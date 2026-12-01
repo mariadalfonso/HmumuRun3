@@ -2,11 +2,8 @@
 # Copy of analysis/FITS/bwsHrare.py, for the parametricfit/ chain: run from
 # parametricfit/ as python -m fitlib.bwsHrare (buildWorkspace.py does). --output is written into the card's shapes lines as given,
 # and combine resolves it from where it runs, so keep it relative to here.
-import sys, os
-import re
-#from array import array
-import math
-from optparse import OptionParser,OptionGroup
+import sys
+from optparse import OptionParser
 
 parser= OptionParser()
 
@@ -28,42 +25,12 @@ ROOT.gROOT.SetBatch()
 
 ROOT.gSystem.Load("/code/HiggsAnalysis/CombinedLimit/build/lib/libHiggsAnalysisCombinedLimit.so")
 
-doSyst=False
-MultiPdf=True
-
 ############ CONFIGURABLES ###########
 
-if MultiPdf:
-    BkgPdf={
-        'TTLcat': 'multipdf',
-        'TTHcat': 'multipdf',
-        'VLcat': 'multipdf',
-        'VHcat': 'multipdf',
-        'Zinvcat': 'multipdf',
-        'VBFcat': 'multipdf',
-        'ggHcat': 'multipdf',
-    }
-else:
-    #OLD
-    BkgPdf={
-        'Vcat': 'exp1',
-        'Wcat': 'exp1',
-        'Zcat': 'exp1',
-        'VBFcat': 'bxg',
-        'Zinvcat': 'exp1',
-        'VBFcatlow': 'bxg',
-        'GFcat': 'bxg',
-    }
-
-SigPdf={
-    'TTLcat': 'crystal_ball',
-    'TTHcat': 'crystal_ball',
-    'VLcat': 'crystal_ball',
-    'VHcat': 'crystal_ball',
-    'Zinvcat': 'crystal_ball',
-    'VBFcat': 'crystal_ball',
-    'ggHcat': 'crystal_ball',
-}
+# the names makeWorkspaces.py gives the models: <SIG_PDF>_<tag>_<mode>,
+# <BKG_PDF>_<tag>_bkg (the RooMultiPdf)
+SIG_PDF = 'crystal_ball'
+BKG_PDF = 'multipdf'
 
 # these are the various signal datasets: TO UPDATES
 ENUM={
@@ -73,121 +40,48 @@ ENUM={
     'ttH': -3,
 }
 
-#OLD
-QCDscale={
-    'ggH': '0.961/1.0039',
-    'qqH': '0.997/1.004',
-    'WH': '0.993/1.006',
-    'ZH': '0.995/1.005',
-    'ZinvH': '0.995/1.005',
-    'WHl': '0.993/1.006',
-    'ZHl': '0.995/1.005',
-    'TTH': '0.995/1.005', ## TMP
-}
-
-#OLD
-pdf_Higgs={
-    'ggH': '0.968/1.032',
-    'VBFH': '0.979/1.021',
-    'WH': '0.98/1.020',
-    'ZH': '0.981/1.019', #assume the majority is not ggZH
-    'ZinvH': '0.981/1.019', #assume the majority is not ggZH
-    'WHl': '0.98/1.020',
-    'ZHl': '0.981/1.019', #assume the majority is not ggZH
-    'TTH': '0.981/1.019', ## TMP
-}
-
-#OLD
-lumi={
-    '_2016': '1.007',
-    '_2017': '1.008',
-    '_2018': '1.011',
-    '_12022': '1.',
-    '_12022': '1.',
-    '_22023': '1.',
-    '_22023': '1.',
-    '_2024': '1.',
-}
-
-def addSystematics(systname, systtype, value, whichProc, category, mcAll, datacard):
-
-    datacard.write(systname+" \t"+systtype)
-    for cat in category:
-        print("cat",cat)
-        for proc in mcAll:
-            print("proc",proc)
-            if (proc==whichProc): datacard.write("\t"+value)
-            else:
-                datacard.write("\t-")
-    datacard.write("\n")
-
 ############ cat and processes ###########
 
-category_suffix = {
-    "_ggHcat":  "ggHcat",
-    "_VBFcat":  "VBFcat",
-    "_VHcat":   "VHcat",
-    "_VLcat":   "VLcat",
-    "_Zinvcat": "Zinvcat",
-    "_TTHcat":  "TTHcat",
-    "_TTLcat":  "TTLcat",
-}
-
-suffix = category_suffix["_"+opts.whichCat]
-
 # Define defaults so they always exist
-sigAll = []
 mcAll  = []
 category = []
 
-
-#    n_ggH = w.var(f"{myVar}_ggH_N_SM")
-#    n_qqH = w.var(f"{myVar}_qqH_N_SM")
-#    n_VH  = w.var(f"{myVar}_VH_N_SM")
-#    n_ttH = w.var(f"{myVar}_ttH_N_SM")
-
 if opts.whichCat=='ggHcat':
-    sigAll = ['ggH','qqH','VH','ttH']
     mcAll = ['ggH','qqH','VH','ttH','bkgGF']
     category = ['ggHcat']
 
 if opts.whichCat=='VBFcat':
-    sigAll = ['ggH','qqH','VH','ttH']
     mcAll = ['ggH','qqH','VH','ttH','bkgVBF']
     category = ['VBFcat']
 
 if opts.whichCat=='Zinvcat':
-    sigAll = ['qqH','VH','ttH']
     mcAll = ['qqH','VH','ttH','bkgV']
     category = ['Zinvcat']
 
 if opts.whichCat=='VLcat':
-    sigAll = ['VH','ttH']
     mcAll = ['VH','ttH','bkgV']
     category = ['VLcat']
 
 if opts.whichCat=='VHcat':
-    sigAll = ['VH','ttH']
     mcAll = ['VH','ttH','bkgV']
     category = ['VHcat']
 
 if opts.whichCat=='TTLcat':
-    sigAll = ['VH','ttH']
     mcAll = ['VH','ttH','bkgtth']
     category = ['TTLcat']
 
 if opts.whichCat=='TTHcat':
-    sigAll = ['VH','ttH']
     mcAll = ['ttH','bkgtth']
     category = ['TTHcat']
+
+if not mcAll:
+    raise SystemExit(f"unknown --whichCat {opts.whichCat}")
 
 ################### OPEN OUTPUT ############
 w = ROOT.RooWorkspace("w","w")
 w.Print()
 
 ############ DATACARD ###########
-#datName = "cms_datacard_ws"
-#datName += ".txt"
 datName = opts.datCardName
 
 numChannel = len(mcAll)-1
@@ -201,13 +95,9 @@ datacard.write("-------------------------------------\n")
 
 ########################## IMPORT DATA #############
 
-xlowRange = 110
-xhighRange = 150
+w.factory(f"mh{opts.whichCat}[110,150]") # RooRealVar
+mh=w.var(f"mh{opts.whichCat}")
 
-w.factory(f"mh{suffix}[110,150]") # RooRealVar
-mh=w.var(f"mh{suffix}")
-
-arglist_obs = ROOT.RooArgList(mh)
 argset_obs = ROOT.RooArgSet(mh)
 
 ################# Import SIGNAL/BKG CONTRIBUTIONS ##############
@@ -234,22 +124,18 @@ for cat in category:
     tag = cat+"_"+opts.whichBIN+"_"+opts.whichYear
     for proc in mcAll:
         print('doing', proc)
-        if proc=='bkgGF' or proc=='bkgV' or proc=='bkgVBF' or proc=='bkgVBFlow' or proc=='bkgtth':
-            if opts.inputFileBKG != "":
-                wInput=fBkgIn.Get("w")
-                name = BkgPdf[cat]+"_"+tag+"_"+'bkg'
-                nameNorm = name+"_norm"
+        if proc.startswith('bkg'):
+            wInput=fBkgIn.Get("w")
+            name = BKG_PDF+"_"+tag+"_"+'bkg'
         else:
-            if opts.inputFileSig != "":
-                wInput=fSigIn.Get("w")
-                name = SigPdf[cat]+"_"+tag+"_"+proc
-                nameNorm = name+"_norm"
-                
+            wInput=fSigIn.Get("w")
+            name = SIG_PDF+"_"+tag+"_"+proc
+
         print("proc=",proc," cat=",cat," name=",name)
         func = wInput.pdf(name)
         if func == None: raise IOError("Unable to get func" + name)
         getattr(w,'import')(func)
-        if SigPdf[cat] in name:
+        if SIG_PDF in name:
             for par in func.getParameters(argset_obs):
                 if not par.isConstant() and par.GetName() not in sigNuisances:
                     sigNuisances.append(par.GetName())
@@ -287,7 +173,6 @@ datacard.write("\n")
 #### RATE
 datacard.write("-------------------------------------\n")
 datacard.write("bin\t\t")
-#for cat in range(0,opts.ncat):
 for cat in category:    
     for proc in mcAll:
         datacard.write("\t"+tag)
@@ -301,9 +186,8 @@ datacard.write("process\t\t")
 for cat in category:
     for idx,proc in enumerate(mcAll): ## TRICK, put the only signal first
         print(idx,proc,(-1)*idx)
-        if proc=='bkgGF' or proc=='bkgV' or proc=='bkgtth' or proc=='bkgVBF': datacard.write("\t1")
+        if proc.startswith('bkg'): datacard.write("\t1")
         else:
-#            newIDX=(-1)*idx
             newIDX=ENUM[proc]
             datacard.write("\t%d"%newIDX)
 datacard.write("\n")
@@ -314,12 +198,11 @@ datacard.write("rate\t\t")
 for cat in category:
     tag = cat+"_"+opts.whichBIN+"_"+opts.whichYear
     for proc in mcAll:
-        #        datacard.write("\t1")
-        if proc=='bkgGF' or proc=='bkgV' or proc=='bkgtth' or proc=='bkgVBF':
+        if proc.startswith('bkg'):
             datacard.write("\t1") # I handle this via rateParma
         else:
             wInput=fSigIn.Get("w")
-            name = SigPdf[cat]+"_"+tag+"_"+proc
+            name = SIG_PDF+"_"+tag+"_"+proc
             var = wInput.obj(name+"_norm")
             datacard.write("\t%6f"%var.getVal())
 datacard.write("\n")
@@ -332,9 +215,9 @@ datacard.write("-------------------------------------\n")
 for cat in category:
     tag = cat+"_"+opts.whichBIN+"_"+opts.whichYear
     for proc in mcAll:
-        if proc=='bkgGF' or proc=='bkgV' or proc=='bkgtth' or proc=='bkgVBF':
+        if proc.startswith('bkg'):
             wInput=fBkgIn.Get("w")
-            name = BkgPdf[cat]+"_"+tag+"_"+'bkg'
+            name = BKG_PDF+"_"+tag+"_"+'bkg'
             nameNorm = name+"_norm"
 
             datacard.write(nameNorm)
@@ -354,46 +237,29 @@ datacard.write("lumi_13p6TeV \tlnN ")
 
 for cat in category:
     for proc in mcAll:
-        if proc=='bkgGF' or proc=='bkgV' or proc=='bkgVBF' or proc=='bkgtth': datacard.write("\t-")
+        if proc.startswith('bkg'): datacard.write("\t-")
         else:
-            if opts.whichCat=='GFcat' or opts.whichCat=='VBFcatlow': datacard.write("\t%.3f"%(1.025) )
-            else: datacard.write("\t%.3f"%(1.016) )
+            datacard.write("\t%.3f"%(1.016) )
     datacard.write("\n")
 
 
     datacard.write("BR_mm   \tlnN ")
     for cat in category:
         for proc in mcAll:
-            if proc=='bkgGF' or proc=='bkgV' or proc=='bkgVBF' or proc=='bkgtth': datacard.write("\t-")
+            if proc.startswith('bkg'): datacard.write("\t-")
             else:
                 datacard.write("\t%.3f"%(1.012) )
     datacard.write("\n")
-
-if doSyst:
-
-    datacard.write("CMS_pileup  \tlnN ")
-    for cat in category:
-        for proc in mcAll:
-            datacard.write("\t-")            
-            if proc=='bkgGF' or proc=='bkgV' or proc=='bkgVBF' or proc=='bkgtth': datacard.write("\t-")
-            else:
-                datacard.write("\t%.3f"%(1.01) )
-    datacard.write("\n")
-
-#    ### Add autoMCStats
-#    datacard.write("\n")
-#    datacard.write("* autoMCStats 0\n")
 
 for nuis in sigNuisances:
     datacard.write("%s \tparam \t0 \t1\n"%nuis)
 
 datacard.write("-------------------------------------\n")
 
-if MultiPdf:
-    tag = cat+"_"+opts.whichBIN+"_"+opts.whichYear
-    pdfindexSTR=opts.pdfIndex or 'pdfindex_'+tag
-    datacard.write("\n")
-    datacard.write("%s discrete\n"%pdfindexSTR)
+tag = cat+"_"+opts.whichBIN+"_"+opts.whichYear
+pdfindexSTR=opts.pdfIndex or 'pdfindex_'+tag
+datacard.write("\n")
+datacard.write("%s discrete\n"%pdfindexSTR)
 
 ############ DONE ########
 w.writeToFile(opts.output)

@@ -52,6 +52,8 @@ functions work in conda, in the Combine container and in Combine, as for
 dyCore.py.
 """
 
+import math
+
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
 from .dyCore import GZ, MZ
@@ -100,13 +102,6 @@ def _bw(m, expo, c=None):
     return f"({_GZ}*exp({expo})/{den})"
 
 
-def _binom(n, k):
-    out = 1
-    for i in range(k):
-        out = out * (n - i) // (i + 1)
-    return out
-
-
 def bernstein(u, coefs):
     """sum_k coefs[k]^2 C(n,k) u^k (1-u)^(n-k), n = len(coefs) - 1: every
     coefficient squared (BERN_RANGE), so the sum is >= 0 for u in [0, 1].
@@ -114,7 +109,7 @@ def bernstein(u, coefs):
     n = len(coefs) - 1
     terms = []
     for k, ck in enumerate(coefs):
-        t = ([f"{_binom(n, k)}*{ck}*{ck}"] + [u] * k
+        t = ([f"{math.comb(n, k)}*{ck}*{ck}"] + [u] * k
              + [f"(1-{u})"] * (n - k))
         terms.append("*".join(t))
     return "(" + "+".join(terms) + ")"

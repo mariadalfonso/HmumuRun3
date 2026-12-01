@@ -408,7 +408,7 @@ def read_members(t2w, tag):
     return names, params
 
 
-def fit_tracked(t2w, tag, frozen):
+def fit_tracked(t2w, frozen):
     """{i: {"track": names, "npar": n}} per member i fitted alone: every
     parameter that floats in its toy fits (its shape parameters, the
     background normalisation, the constrained nuisances; not r, MH, the
@@ -497,7 +497,7 @@ def floored(rrange, floor, r_inj):
     return [lo, rrange[1]]
 
 
-def asimov_rrange(t2w, tag, r_inj, outdir, extra, dry, label="",
+def asimov_rrange(t2w, r_inj, outdir, extra, dry, label="",
                   width=R_WIDTH):
     """r_inj -/+ width * sigma_r, sigma_r from an Asimov fit with the
     envelope floating; the wider of the two errors is used. The lower edge
@@ -741,7 +741,7 @@ def run_tag(tag, args):
         meta["fits"] = fits
         meta["freeze_others"] = True
         if not (args.dry_run and not os.path.isfile(t2w)):
-            tracked = fit_tracked(t2w, tag, frozen)
+            tracked = fit_tracked(t2w, frozen)
     meta.update({"tag": tag, "card": card, "workspace": t2w, "mode": args.mode,
                  "envelope": names, "mh": MH,
                  "combine_opts": COMBINE_FIT_OPTS + extra})
@@ -772,7 +772,7 @@ def run_tag(tag, args):
                       "S + B turns negative: fits that get there fail")
         elif key not in meta["rrange"] or args.force:
             meta["rrange"][key], meta["rrange_source"][key] = asimov_rrange(
-                t2w, tag, r_inj, outdir, extra, args.dry_run,
+                t2w, r_inj, outdir, extra, args.dry_run,
                 width=args.r_width)
             meta["r_width"][key] = args.r_width
         elif key not in meta["rrange_source"]:  # meta.json from before
@@ -794,7 +794,7 @@ def run_tag(tag, args):
             print(f"  !! this is the +/- {R_SEED_RANGE:g} fallback (the "
                   f"Asimov fit failed); --force retries it")
         for igen in range(len(names)):
-            for k, n, seed in toy_chunks(args, igen):
+            for n, seed in toy_chunks(args, igen):
                 for ifit in ([None] if fits is None else fits):
                     fs = (f"gen{igen}_{key}_s{seed}" if ifit is None else
                           f"gen{igen}_fit{ifit}_{key}_s{seed}")
@@ -845,10 +845,10 @@ def run_tag(tag, args):
 
 
 def toy_chunks(args, igen):
-    """[(k, ntoys, seed)]: the --toys-per-job chunks of truth igen's toys;
+    """[(ntoys, seed)]: the --toys-per-job chunks of truth igen's toys;
     job k of member i uses seed + 1000*i + k."""
     nchunks = int(math.ceil(args.ntoys / float(args.toys_per_job)))
-    return [(k, min(args.toys_per_job, args.ntoys - k * args.toys_per_job),
+    return [(min(args.toys_per_job, args.ntoys - k * args.toys_per_job),
              args.seed + 1000 * igen + k) for k in range(nchunks)]
 
 
@@ -892,7 +892,7 @@ def run_fit_task(tag, args):
                              f"{r_inj:g}: run --only prepare with --inject "
                              f"{r_inj:g}")
         rrange = meta["rrange"][key]
-        for k, n, seed in toy_chunks(args, igen):
+        for n, seed in toy_chunks(args, igen):
             stem = f"gen{igen}_{key}_s{seed}"
             toys = os.path.join(outdir, f"toys_{stem}.root")
             fstem = stem if ifit is None else stem.replace(
@@ -954,7 +954,7 @@ def gof_path(outdir, fstem):
     return os.path.join(outdir, f"gof_{fstem}.json")
 
 
-def write_gof(outdir, meta, tag, fstem, force=False):
+def write_gof(outdir, meta, tag, fstem, force):
     """gof_<fstem>.json: per toy of fit_<fstem>.root, the chi2, ndf and
     p-value of its fit (toyGof). Returns what happened, for the log."""
     out = gof_path(outdir, fstem)
@@ -982,7 +982,7 @@ def write_gof(outdir, meta, tag, fstem, force=False):
     return f"{len(res)} toys"
 
 
-def write_gofs(outdir, meta, tag, force=False):
+def write_gofs(outdir, meta, tag, force):
     """write_gof for every --mode single fit file in outdir"""
     done = {}
     for fit in sorted(glob.glob(os.path.join(outdir,
@@ -1053,7 +1053,7 @@ def pull_hist(name, pulls):
     return h
 
 
-def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric="median"):
+def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric):
     """Pull statistics of one truth (and fit function). The quoted Bias,
     "bias" +/- "bias_err", is the median (flashggFinalFit) or the mean (the
     Run 2 note) of the pulls, as `metric` says; pass is |bias| < threshold."""
@@ -1087,11 +1087,10 @@ def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric="median"):
     return s
 
 
-def draw_label(pad, right, t=None):
-    """CMS label and `right` text in the top band of height t (NDC; default
-    the top margin)."""
+def draw_label(pad, right):
+    """CMS label and `right` text in the pad's top margin."""
     l, r = pad.GetLeftMargin(), pad.GetRightMargin()
-    t = pad.GetTopMargin() if t is None else t
+    t = pad.GetTopMargin()
     y = 1 - t + 0.2 * t
     lat = ROOT.TLatex()
     lat.SetNDC()
@@ -1936,7 +1935,7 @@ def print_table(summary):
     names = summary["envelope"]
     print(f"\n=== {summary['tag']}, r_inj = {summary['r_inj']:g}, "
           f"r in [{summary['r_range'][0]:.3g}, {summary['r_range'][1]:.3g}]"
-          f", |{summary.get('metric', 'median')}| < "
+          f", |{summary['metric']}| < "
           f"{summary['threshold']:g} ===")
     print(f"  {'toys from':<12} {'valid':>11}  {'median':>15}  {'mean':>6}  "
           f"{'gaus mu':>7}  {'gaus sig':>8}  {'median dr':>9}  "
@@ -2122,7 +2121,7 @@ def run_core(category, args):
             if args.rrange:
                 rr[key] = list(args.rrange)
             elif key not in rr or args.force:
-                rr[key] = asimov_rrange(t2w["core", test], name, r_inj,
+                rr[key] = asimov_rrange(t2w["core", test], r_inj,
                                         outdir, extra, args.dry_run,
                                         label=f"_{test}",
                                         width=args.r_width)[0]

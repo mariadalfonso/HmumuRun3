@@ -1,6 +1,4 @@
 import ROOT
-from array import array
-import math
 import os
 import getpass
 
@@ -298,39 +296,6 @@ def safe_add_tree(file_list, filepath_pattern, treename="events"):
 
     return True
 
-def getFWHM(h):
-
-      max_bin = h.GetMaximumBin()
-      maxP = h.GetBinContent(max_bin)
-      x_maximum = h.GetBinCenter(max_bin)
-
-      print('x_maximum = ',x_maximum)
-      
-      half_max = maxP / 2
-
-      # Search left for half max
-      fwhm_left_bin = max_bin
-      while fwhm_left_bin > 1 and h.GetBinContent(fwhm_left_bin) > half_max:
-         fwhm_left_bin -= 1
-         
-      # Search right for half max
-      fwhm_right_bin = max_bin
-      while fwhm_right_bin < h.GetNbinsX() and h.GetBinContent(fwhm_right_bin) > half_max:
-         fwhm_right_bin += 1
-            
-      # Convert bin to x value
-      fwhm_left_x = h.GetBinCenter(fwhm_left_bin)
-      fwhm_right_x = h.GetBinCenter(fwhm_right_bin)
-      
-      # Calculate width and integral
-      width = fwhm_right_x - fwhm_left_x
-      myRange = h.Integral(fwhm_left_bin, fwhm_right_bin)
-
-      print("FWHM width =", width, "Integral in range =", myRange)
-
-      return fwhm_left_x,fwhm_right_x
-
-
 def getHistoSignal(nbin, low, high, category, year, binMVA, sig,
                    rootfiles_dir=ROOTFILES_DIR):
     """Signal-only mass histogram for one (category, BDT bin, production mode).
@@ -383,29 +348,18 @@ def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
     return out
 
 
-def getHisto(nbin, low, high, doLog, category, year, doSignal, binMVA, sig='',
+def getHisto(nbin, low, high, category, year, binMVA,
              rootfiles_dir=ROOTFILES_DIR):
-    """Mass histogram for signal MC (doSignal=True) or data (doSignal=False).
-
-    Only the file group that will be kept is loaded: signal fits do not read
-    the data snapshots and vice versa.
-    """
+    """Mass histogram for data."""
 
     print("getHisto getting called for year: ", year)
 
     year = normalize_year(year)
 
-    # Build only the file group we will actually keep.
-    files = []
-    if doSignal:
-        if sig != '':
-            files += get_signal_files(sig, category, year, rootfiles_dir)
-    else:
-        files += get_data_files(year, category, rootfiles_dir)
+    files = get_data_files(year, category, rootfiles_dir)
 
     if not files:
-        kind = f"signal {sig}" if doSignal else "data"
-        print(f"⚠️ no {kind} files for {category} {year}")
+        print(f"⚠️ no data files for {category} {year}")
         return None
 
     selection_cut = get_selection(category, binMVA)
@@ -420,11 +374,7 @@ def getHisto(nbin, low, high, doLog, category, year, doSignal, binMVA, sig='',
     # Sanity check: skip NaN masses
     df = df.Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
 
-    # Select signal or background
-    if doSignal:
-        df_sel = df.Filter("mc == 10 || mc == 11 || mc == 12 || mc == 13 || mc == 14 || mc == 15", "Signal (ggH, VBF, VH, ttH)")
-    else:
-        df_sel = df.Filter("mc < 0 && mc > -100 ", "data ")
+    df_sel = df.Filter("mc < 0 && mc > -100 ", "data ")
 
     # --- Histogram creation ---
     return fill_mass_histo(df_sel, f"h_{category}_{year}", f"{category} {year}",

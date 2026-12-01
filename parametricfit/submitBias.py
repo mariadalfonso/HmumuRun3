@@ -37,7 +37,6 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 
 from fitlib import config
 
@@ -225,4 +224,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

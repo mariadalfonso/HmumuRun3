@@ -56,8 +56,6 @@ RATIO_Y_TITLE_OFFSET = 1.4
 ANN_TEXT_SIZE = 0.040        # left block: "H -> mumu" and the category
 PARAM_TEXT_SIZE = 0.040      # right block: yield, N_eff, fitted parameters
 LINE_SPACING = 1.35          # dy = LINE_SPACING * text size
-PARAM_BLOCK_WIDTH = 0.42     # left edge of the right block, from the frame's
-                             # right edge. Widen if long lines get clipped.
 
 DATA_MARKER_STYLE = 24
 DATA_MARKER_SIZE = 0.8

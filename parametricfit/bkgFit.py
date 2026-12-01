@@ -107,10 +107,6 @@ from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
 from fitlib import pdfDefinitions as pdefs
 
 
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
-for _i in range(ROOT.RooMsgService.instance().numStreams()):
-    ROOT.RooMsgService.instance().getStream(_i).removeTopic(ROOT.RooFit.Plotting)
 fewz.quiet_bin_integrator()      # its RooBinIntegrator warning, every fit
 
 # ---------------------------------------------------------------------------
@@ -124,7 +120,6 @@ SR_LO, SR_HI = 120.0, 130.0        # blinded Higgs signal region
 R_SB_LOW = "sbLow"                 # 110 - 120
 R_SB_HIGH = "sbHigh"               # 130 - 150
 R_FULL = "full"
-R_SR = "sr"
 
 # ---------------------------------------------------------------------------
 # model selection
@@ -172,8 +167,8 @@ RATIO_NDIV = 503
 def load_data(category, binMVA, year, nbins):
     """Full-range data histogram, from prepareFits."""
     from fitlib.prepareFits import getHisto
-    h = getHisto(nbins, config.XLOW, config.XHIGH, False, category, year,
-                 False, binMVA or "incl")
+    h = getHisto(nbins, config.XLOW, config.XHIGH, category, year,
+                 binMVA or "incl")
     h.SetDirectory(0)
     return h
 
@@ -184,7 +179,6 @@ def setup_ranges(x):
     x.setRange(R_FULL, config.XLOW, config.XHIGH)
     x.setRange(R_SB_LOW, config.XLOW, SR_LO)
     x.setRange(R_SB_HIGH, SR_HI, config.XHIGH)
-    x.setRange(R_SR, SR_LO, SR_HI)
     # RooFit takes a comma-separated list of named ranges, so the union is
     # expressed at use time rather than as its own range
     return f"{R_SB_LOW},{R_SB_HIGH}"
@@ -342,7 +336,7 @@ def pdf_histogram(x, h_data, pdf, norm_full, name):
     return h
 
 
-def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar, threshold=None):
+def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar):
     """chi2 over SIDEBAND BINS ONLY, with low-significance bins merged.
 
     A goodness-of-fit that included bins the fit never saw would not be a
@@ -350,11 +344,9 @@ def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar, threshold=None):
     so the expectation in a bin is norm_full * density * binwidth, with
     norm_full = full_yield(n_sb, fit) = n_sb / f_sb.
 
-    The merging is what makes the p-value trustworthy in the sparse tail;
-    set threshold = 0 to recover the unmerged, bin-by-bin chi2.
+    The merging is what makes the p-value trustworthy in the sparse tail.
     """
-    threshold = (CHI2_MIN_BIN_SIGNIFICANCE if threshold is None
-                 else threshold)
+    threshold = CHI2_MIN_BIN_SIGNIFICANCE
     h_pdf = pdf_histogram(x, h, pdf, norm_full, f"hpdf_{pdf.GetName()}")
     chi2, nbins = merge_chi2_bins(h, h_pdf, SR_LO, SR_HI, threshold)
     ndf = nbins - npar
