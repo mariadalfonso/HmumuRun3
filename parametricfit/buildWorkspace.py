@@ -34,6 +34,15 @@ fixes that family at order N in every bin, for any family with several
 orders: the Bernstein ones, exponential, power, bwzredux (a bin where
 that order fails the goodness of fit leaves the family out).
 
+The orders the bias study selected for each bin live in
+fitlib/bkg_orders.json (fitlib/bkgOrders.py; python -m fitlib.bkgOrders
+--from-run <outdir> records a run's): --members families builds each bin
+with its entry's orders, a family the entry does not list at its F-test
+pick, so one call builds every bin with its own selection. --order and
+--fixed-bern-order override the file for their families (quick tests in
+their own --wsdir), --ftest ignores it, --orders-file points elsewhere.
+Each bin's "orders :" line says where every order came from.
+
 --members families --lowest-order takes instead, in each bin, every
 family's LOWEST order that passes the goodness of fit (the order the
 F-test starts from), so the order can differ from bin to bin: the bias
@@ -59,7 +68,7 @@ import re
 import subprocess
 import sys
 
-from fitlib import bdtBins, config, corePdf
+from fitlib import bdtBins, bkgOrders, config, corePdf
 from fitlib import pdfDefinitions as pdefs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -108,6 +117,12 @@ def rel(path):
     return os.path.relpath(path, HERE)
 
 
+def shown(path):
+    """path relative to parametricfit/ if it is inside it, else as is"""
+    r = os.path.relpath(path, HERE)
+    return path if r.startswith("..") else r
+
+
 def run(cmd, args, cwd=HERE, stdout=None):
     print(f"\n$ (cd {os.path.relpath(cwd, HERE)}) {' '.join(cmd)}", flush=True)
     if args.dry_run:
@@ -141,17 +156,10 @@ def bern_orders(args):
         gof = rec["provenance"].get("gof_threshold", 0.0)
         return c is not None and c.get("pvalue", 1.0) > gof
 
-    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
     fixed = {}
     for it in args.order:
         fam, _, n = it.partition("=")
-        if fam not in orderable or not n.isdigit():
-            raise SystemExit(f"--order {it}: want FAMILY=N, FAMILY one of "
-                             f"{', '.join(orderable)}")
-        try:
-            pdefs.family_member(fam, int(n))
-        except ValueError as exc:
-            raise SystemExit(f"--order {it}: {exc}")
+        check_order(fam, n, f"--order {it}")
         fixed[fam] = int(n)
     out = {}
     for fam in pdefs.bern_families() + [f for f in fixed
@@ -163,8 +171,10 @@ def bern_orders(args):
         elif not have:
             continue
         elif not args.fixed_bern_order:
-            print(f"order    : {fam:<10} each bin's F-test pick "
-                  f"({'/'.join(map(str, picks))})")
+            print(f"order    : {fam:<10} "
+                  + ("each bin's from the orders file, else its F-test pick"
+                     if use_orders_file(args) else "each bin's F-test pick")
+                  + f" (F-test picks {'/'.join(map(str, picks))})")
             continue
         else:
             orders = sorted({pdefs.member_order(m)
@@ -186,13 +196,71 @@ def bern_orders(args):
     return out
 
 
+def check_order(fam, n, what):
+    """Stop unless FAMILY has several orders and n is one of them."""
+    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
+    if fam not in orderable or not str(n).isdigit():
+        raise SystemExit(f"{what}: want FAMILY=N, FAMILY one of "
+                         f"{', '.join(orderable)}")
+    try:
+        return pdefs.family_member(fam, int(n))
+    except ValueError as exc:
+        raise SystemExit(f"{what}: {exc}")
+
+
+def use_orders_file(args):
+    """The orders file applies to --members families, unless --ftest or
+    --lowest-order (which picks its own orders)."""
+    return (args.members == "families" and not args.ftest
+            and not args.lowest_order)
+
+
+def bin_orders(args, tag, cli):
+    """{family: order} for one bin: the orders file's entry for the tag
+    (fitlib/bkgOrders.py), with the command line's (--order,
+    --fixed-bern-order: cli) on top. A family in neither keeps the bin's
+    F-test pick."""
+    filed = (bkgOrders.orders_for(tag, args.orders_file)
+             if use_orders_file(args) else {})
+    out = dict(filed)
+    out.update(cli)
+    path = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
+    picks = (read_json(path)["family_choice"] if os.path.isfile(path)
+             else {})
+    parts = []
+    for fam in sorted(out):
+        where = "command line" if fam in cli else shown(args.orders_file)
+        nm = check_order(fam, out[fam], f"{where}: {tag}: {fam}={out[fam]}")
+        if picks and fam not in picks:
+            note = "; no F-test pick in this bin, left out"
+        elif picks.get(fam, nm) != nm:
+            note = f"; F-test pick {picks[fam]}"
+        else:
+            note = ""
+        parts.append(f"{nm} ({'command line' if fam in cli else 'file'}"
+                     f"{note})")
+    print(f"orders   : {tag}: "
+          + (", ".join(parts) if parts else "every family's F-test pick"))
+    return out
+
+
 def make_workspaces(args):
-    orders = (bern_orders(args)
-              if args.members == "families" and not args.lowest_order
-              else {})
-    opt = (["--order"] + [f"{f}={n}" for f, n in orders.items()]
-           if orders else ["--lowest"] if args.lowest_order else [])
-    for b in args.bins:
+    cli = (bern_orders(args)
+           if args.members == "families" and not args.lowest_order
+           else {})
+    if use_orders_file(args):
+        print(f"orders   : {shown(args.orders_file)}"
+              + ("" if os.path.isfile(args.orders_file)
+                 else " (none yet: F-test picks)"))
+    for b, tag in zip(args.bins, tags(args)):
+        if args.lowest_order:
+            opt = ["--lowest"]
+        elif args.members == "families":
+            orders = bin_orders(args, tag, cli)
+            opt = (["--order"] + [f"{f}={n}" for f, n in orders.items()]
+                   if orders else [])
+        else:
+            opt = []
         run([sys.executable, "-m", "fitlib.makeWorkspaces", "-c", args.category,
              "-b", b, "-y", args.year, "--wsdir", args.wsdir,
              "--members", args.members] + opt, args)
@@ -443,9 +511,19 @@ def main():
                          "family's lowest order passing the goodness of "
                          "fit, instead of its F-test pick (use its own "
                          "--wsdir: same file names)")
+    ap.add_argument("--orders-file", default=bkgOrders.ORDERS_FILE,
+                    help="with --members families: each bin's selected "
+                         "orders (default fitlib/bkg_orders.json, written "
+                         "by python -m fitlib.bkgOrders --from-run); a "
+                         "family it does not list keeps the bin's F-test "
+                         "pick, --order overrides it")
+    ap.add_argument("--ftest", action="store_true",
+                    help="with --members families: ignore the orders file, "
+                         "every family at its F-test pick (then --order)")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the commands, run nothing")
     args = ap.parse_args()
+    args.orders_file = os.path.abspath(args.orders_file)
     if (args.order or args.fixed_bern_order) \
             and args.members != "families":
         ap.error("--order / --fixed-bern-order need --members families")

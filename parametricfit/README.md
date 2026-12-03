@@ -23,7 +23,7 @@ Run everything from `parametricfit/`.
 | where | what |
 |---|---|
 | top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (with `biasDiagnose.py` to see why a bias cell fails, `submitBias.py` to run it on Slurm); `optimizeBins.py` chooses the BDT bins; `dyCoreCompare.py` compares the FEWZ spline with the new FEWZ and DYTurbo DY shapes (alone, and against the DY MC per bin) |
-| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `bwz`, `fewz` (with `fewz_spline.root`; `fewz_smooth.csv` and `dyturbo_smooth.csv` are the new FEWZ and DYTurbo predictions, read by `dyCoreCompare.py`), `agnostic`, `corePdf`, `mcCore`, `gof` (the χ² goodness of fit), `bkgTable` (the table of background picks), `prepareFits`, `bdtBins` (the BDT cuts, `SELMVA`; `bdt_bins.json` from `optimizeBins.py --apply`), and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
+| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `bwz`, `fewz` (with `fewz_spline.root`; `fewz_smooth.csv` and `dyturbo_smooth.csv` are the new FEWZ and DYTurbo predictions, read by `dyCoreCompare.py`), `agnostic`, `corePdf`, `mcCore`, `gof` (the χ² goodness of fit), `bkgTable` (the table of background picks), `prepareFits`, `bdtBins` (the BDT cuts, `SELMVA`; `bdt_bins.json` from `optimizeBins.py --apply`), `bkgOrders` (each bin's selected background orders, `bkg_orders.json`, read by `buildWorkspace.py --members families`), and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
 ## Workflow
@@ -118,6 +118,21 @@ missing:
 ```bash
 python submitBias.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --ntoys 1000 --outdir BIAS
 ```
+When a bin needs other orders than its F-test picks, test them in a copy
+of the cards (`--order` sets a family's order in every bin of `-b`), then
+record the run that settles the bin in `fitlib/bkg_orders.json` (tracked:
+commit it with the decision). `--members families` builds each bin with
+its entry's orders from then on, a family it does not list at its F-test
+pick; `--order` still overrides the file, `--ftest` ignores it:
+```bash
+python buildWorkspace.py -c ggHcat -b bdt3 -y Run3 --wsdir WS_test --members families --order exponential=3   # a test
+python -m fitlib.bkgOrders --from-run BIAS_bdt3_exp3 --chosen report   # record it (any environment)
+python -m fitlib.bkgOrders                                             # the table
+python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 bdt3 bdt4 -y Run3 --members families   # every bin, its own orders
+```
+`--chosen` names the function the run supports (`report`: the report's
+choice, null if none passed; default null), with an optional `--note`. It
+is a record for now: the limit cards are still built from the envelope.
 To see why a cell of that matrix fails, `biasDiagnose.py` (container)
 plots, per truth and fit function, one toy with the S+B fit, the fitted
 and the true background under the peak, and the cell's pull and μ_fit
