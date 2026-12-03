@@ -3,7 +3,7 @@ buildWorkspace.py -- from the fit JSONs to the Combine workspace, in one go.
 
     python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --wsdir WS_Run3
 
-Steps 3-5 of the chain (README), inside the Combine container, after sigFit.py
+Step 2 of the chain (README), inside the Combine container, after sigFit.py
 and bkgFit.py have run in conda:
 
   1. fitlib/makeWorkspaces.py for each bin
@@ -29,10 +29,13 @@ bin to bin. Every file name gets _families
 cards stay as they are. --fixed-bern-order gives each Bernstein family
 (FEWZ x Bern, Landau x Bern, ...) ONE order in every bin instead: the
 highest of its F-test picks over the bins of -b that converged and passes
-the goodness of fit in every bin. --order FAMILY=N (alias --bern-order)
+the goodness of fit in every bin (else the highest order that passes in
+every bin, else the highest pick). --order FAMILY=N (alias --bern-order)
 fixes that family at order N in every bin, for any family with several
-orders: the Bernstein ones, exponential, power, bwzredux (a bin where
-that order fails the goodness of fit leaves the family out).
+orders: the Bernstein ones, exponential, power, bwzredux; it overrides
+--fixed-bern-order for that family. A bin where that order did not
+converge or fails the goodness of fit, or that has no F-test pick of the
+family, leaves the family out (fitlib/makeWorkspaces.py says so).
 
 The orders the bias study selected for each bin live in
 fitlib/bkg_orders.json (fitlib/bkgOrders.py; python -m fitlib.bkgOrders
@@ -69,6 +72,7 @@ import subprocess
 import sys
 
 from fitlib import bdtBins, bkgOrders, config, corePdf
+from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,12 +95,12 @@ def in_container():
 
 def suffix(args):
     """'' for the envelope, '_families' or '_core' for --members"""
-    return "" if args.members == "envelope" else f"_{args.members}"
+    return mws.MEMBERS_SUFFIX[args.members]
 
 
 def chain_name(args):
     """ggHcat_bdt_Run3 for bdt0 bdt1 bdt2, ggHcat_incl_2024 for one bin
-    (+ _families with --members families)."""
+    (+ _families or _core with --members families or core)."""
     if args.name:
         return args.name + suffix(args)
     if len(args.bins) == 1:
@@ -135,32 +139,18 @@ def run(cmd, args, cwd=HERE, stdout=None):
 # ---------------------------------------------------------------------------
 
 def bern_orders(args):
-    """{family: order} for --members families: families given ONE order
-    in every bin. --order FAMILY=N fixes that family at N (any family
-    with more than one order: the Bernstein ones, exponential, power,
-    bwzredux); --fixed-bern-order fixes every other Bernstein family at
-    its highest F-test
-    pick over the bins that converged and passes the goodness of fit in
-    every bin that has the family (else the highest order that does). A
-    family left out keeps each bin's own F-test pick (the default). An
-    order that fails in a bin leaves the family out of that bin
-    (makeWorkspaces.py says so)."""
+    """{family: order} for --members families, from --order and
+    --fixed-bern-order as the module docstring describes them."""
     recs = []
     for tag in tags(args):
         path = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
         if os.path.isfile(path):        # not before the fits (--dry-run)
-            recs.append(read_json(path))
+            recs.append(mws.read_json(path))
 
-    def usable(rec, nm):
-        c = rec["candidates"].get(nm)
-        gof = rec["provenance"].get("gof_threshold", 0.0)
-        return c is not None and c.get("pvalue", 1.0) > gof
-
-    fixed = {}
-    for it in args.order:
-        fam, _, n = it.partition("=")
-        check_order(fam, n, f"--order {it}")
-        fixed[fam] = int(n)
+    try:
+        fixed = mws.parse_orders(args.order)
+    except ValueError as exc:
+        raise SystemExit(str(exc))
     out = {}
     for fam in pdefs.bern_families() + [f for f in fixed
                                         if f not in pdefs.bern_families()]:
@@ -180,7 +170,8 @@ def bern_orders(args):
             orders = sorted({pdefs.member_order(m)
                              for m in pdefs.BKG_FAMILIES[fam]}, reverse=True)
             good = [o for o in orders if all(
-                usable(r, pdefs.family_member(fam, o)) for r in have)]
+                mws.passes_gof(r, pdefs.family_member(fam, o))
+                for r in have)]
             ok_picks = [o for o in sorted(set(picks), reverse=True)
                         if o in good]
             if ok_picks:
@@ -191,21 +182,21 @@ def bern_orders(args):
             else:
                 out[fam], how = max(picks), ("no order passes in every "
                                              "bin; highest pick")
-        print(f"order    : {pdefs.family_member(fam, out[fam])} in every bin "
+        where = ("in every bin" if len(have) == len(recs) else
+                 f"in the {len(have)} of {len(recs)} bins with a {fam} pick")
+        print(f"order    : {pdefs.family_member(fam, out[fam])} {where} "
               f"({how}; F-test picks {'/'.join(map(str, picks)) or '-'})")
     return out
 
 
 def check_order(fam, n, what):
-    """Stop unless FAMILY has several orders and n is one of them."""
-    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
-    if fam not in orderable or not str(n).isdigit():
-        raise SystemExit(f"{what}: want FAMILY=N, FAMILY one of "
-                         f"{', '.join(orderable)}")
+    """The member name of FAMILY at order n; stop, saying what gave it,
+    unless the family has several orders and n is one of them."""
     try:
-        return pdefs.family_member(fam, int(n))
+        mws.parse_orders([f"{fam}={n}"])
     except ValueError as exc:
-        raise SystemExit(f"{what}: {exc}")
+        raise SystemExit(f"{what}: {str(exc).split(': ', 1)[1]}")
+    return pdefs.family_member(fam, int(n))
 
 
 def use_orders_file(args):
@@ -225,7 +216,7 @@ def bin_orders(args, tag, cli):
     out = dict(filed)
     out.update(cli)
     path = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
-    picks = (read_json(path)["family_choice"] if os.path.isfile(path)
+    picks = (mws.read_json(path)["family_choice"] if os.path.isfile(path)
              else {})
     parts = []
     for fam in sorted(out):
@@ -341,11 +332,6 @@ def text2workspace(args):
 # yields
 # ---------------------------------------------------------------------------
 
-def read_json(path):
-    with open(path) as fh:
-        return json.load(fh)
-
-
 def signal_yields(rec):
     """{mode: yield} and the window, from a Signal_<tag>_params.json. JSONs
     written before sigFit.py saved 'yields' are summed from the fits."""
@@ -366,7 +352,7 @@ def check_inputs(args):
         for nm in names:
             path = os.path.join(args.wsdir, nm)
             if os.path.isfile(path):
-                bdtBins.check_selection(read_json(path)["provenance"],
+                bdtBins.check_selection(mws.read_json(path)["provenance"],
                                         args.category, b, nm)
     print(f"BDT cuts : {bdtBins.SELMVA_SOURCE.get(args.category)}")
 
@@ -383,7 +369,7 @@ def write_yields(args):
                           f"Bkg_{tag}_params.json")
         entry = {}
         if os.path.isfile(sj):
-            srec = read_json(sj)
+            srec = mws.read_json(sj)
             by_mode, window = signal_yields(srec)
             out.setdefault("lumi_fb", sum(srec["provenance"]["lumi"].values()))
             entry["signal"] = {"by_mode": by_mode,
@@ -393,7 +379,7 @@ def write_yields(args):
             for s, v in by_mode.items():
                 tot_sig[s] = tot_sig.get(s, 0.0) + v
         if os.path.isfile(bj):
-            brec = read_json(bj)
+            brec = mws.read_json(bj)
             norm = brec["normalization"]
             entry["background"] = {
                 # blinded: the sideband count extrapolated over the window

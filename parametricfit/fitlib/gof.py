@@ -1,7 +1,10 @@
 """
 gof.py -- the binned chi2 goodness-of-fit shared by bkgFit.py (sidebands
-vs data) and mcCoreFit.py (full window vs the background MC).
+vs data), mcCoreFit.py (full window vs the background MC) and toyGof.py
+(bias-study toys).
 """
+
+import ROOT
 
 # Goodness of fit: keep a candidate whose chi2 p-value exceeds this.
 GOF_THRESHOLD = 0.01
@@ -83,3 +86,34 @@ def merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi, threshold):
 
     chi2 = sum(((d - p) / e ** 0.5) ** 2 for d, p, e in bins if e > 0)
     return chi2, len(bins)
+
+
+def chi2_test(h_data, h_pdf, blind_lo, blind_hi, nfree,
+              threshold=CHI2_MIN_BIN_SIGNIFICANCE):
+    """merge_chi2_bins, with ndf = merged bins - nfree and the p-value
+    (0 without a degree of freedom). Returns {chi2, ndf, chi2_ndf, pvalue,
+    n_bins}."""
+    chi2, nbins = merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi,
+                                  threshold)
+    ndf = nbins - nfree
+    p = ROOT.TMath.Prob(chi2, ndf) if ndf > 0 else 0.0
+    return {"chi2": chi2, "ndf": ndf,
+            "chi2_ndf": chi2 / ndf if ndf > 0 else -1.0,
+            "pvalue": p, "n_bins": nbins}
+
+
+def pdf_histogram(x, h_data, pdf, norm, name):
+    """Expectation per bin on h_data's binning, as a TH1 for the merge:
+    norm * pdf.getVal(x) * binwidth at each bin centre, pdf normalised
+    over x's full window. x's value is restored."""
+    h = h_data.Clone(name)
+    h.SetDirectory(0)
+    h.Reset()
+    nset = ROOT.RooArgSet(x)
+    saved = x.getVal()
+    for i in range(1, h_data.GetNbinsX() + 1):
+        x.setVal(h_data.GetBinCenter(i))
+        h.SetBinContent(i, norm * pdf.getVal(nset)
+                        * h_data.GetBinWidth(i))
+    x.setVal(saved)
+    return h

@@ -23,7 +23,7 @@ Run everything from `parametricfit/`.
 | where | what |
 |---|---|
 | top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (with `biasDiagnose.py` to see why a bias cell fails, `submitBias.py` to run it on Slurm); `optimizeBins.py` chooses the BDT bins; `dyCoreCompare.py` compares the FEWZ spline with the new FEWZ and DYTurbo DY shapes (alone, and against the DY MC per bin) |
-| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `bwz`, `fewz` (with `fewz_spline.root`; `fewz_smooth.csv` and `dyturbo_smooth.csv` are the new FEWZ and DYTurbo predictions, read by `dyCoreCompare.py`), `agnostic`, `corePdf`, `mcCore`, `gof` (the χ² goodness of fit), `bkgTable` (the table of background picks), `prepareFits`, `bdtBins` (the BDT cuts, `SELMVA`; `bdt_bins.json` from `optimizeBins.py --apply`), `bkgOrders` (each bin's selected background orders, `bkg_orders.json`, read by `buildWorkspace.py --members families`), and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
+| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `bwz`, `fewz` (with `fewz_spline.root`; `fewz_smooth.csv` and `dyturbo_smooth.csv` are the new FEWZ and DYTurbo predictions, read by `dyCoreCompare.py`), `agnostic`, `corePdf`, `mcCore`, `gof` (the χ² goodness of fit), `toyGof` (the same test on the bias study's toy fits), `bkgTable` (the table of background picks), `prepareFits`, `bdtBins` (the BDT cuts, `SELMVA`; `bdt_bins.json` from `optimizeBins.py --apply`), `bkgOrders` (each bin's selected background orders, `bkg_orders.json`, read by `buildWorkspace.py --members families`), and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
 ## Workflow
@@ -308,7 +308,9 @@ reads and writes there unless `--wsdir` says otherwise.
   - Signal rates come from the workspace norms; the background is a free
     `rateParam`.
   - It adds the lumi and BR uncertainties, `CMS_scale_m` / `CMS_res_m` as
-    `param 0 1`, and `pdfindex_<tag> discrete`.
+    `param 0 1`, and `pdfindex_<tag> discrete` (with `--members core`, the
+    index all bins share, `--pdfIndex pdfindex_<cat>_core_<year>`, which
+    the combined card declares once).
   - Shapes paths are relative to `parametricfit/`, so run combine from there.
 - **`biasStudy.py`**: for each envelope member, generates toys from that
   member and fits them with the full envelope.
@@ -359,7 +361,9 @@ Expected results for ggHcat, all from Asimov:
 The significance scales less than √L between 2024 and Run 3; still to check.
 
 - Bernstein orders stop at 5.
-- `--algo singles` misses the low-side errors; use `--algo grid`.
+- `--algo singles` reports an interval that reaches the r range's edge as
+  the edge itself, so with `--rMin 0` it misses the low-side error;
+  `biasStudy.py` keeps `--algo singles` with a wide r range (`--r-width`).
 - `analysis/FITS/combineCommand.sh` still uses the old `analysis/FITS/` layout.
 
 ## Options
@@ -370,7 +374,8 @@ The significance scales less than √L between 2024 and Run 3; still to check.
 - `-y`: era or group, e.g. `2024`, `Run3`.
 - `--wsdir` (default `WS_<year>`), `--plotdir`, `--pdf`.
 - `--no-freeze`: leave the shape floating.
-- `--selftest`: closure test.
+- `--bins-per-gev`: the fit's binning (default 10).
+- `--selftest`: closure test; `--ngen`: its generated events (default 500000).
 
 **`bkgFit.py`**
 - `-c`, `-b`, `-y`, `--wsdir` (default `WS_<year>`), `--plotdir`, `--pdf`.
@@ -409,11 +414,18 @@ With `families`, every family has its own F-test pick in each bin, the
 members the envelope chooses from, so an order can differ between bins.
 `--fixed-bern-order` gives each Bernstein family (FEWZ × Bern, Landau ×
 Bern, …) one order in every bin instead: its highest F-test pick over the
-bins of `-b` that converged and passes the goodness of fit in every bin.
+bins of `-b` that converged and passes the goodness of fit in every bin
+(else the highest order that passes in every bin, else the highest pick).
 `--order FAMILY=N` (alias `--bern-order`) fixes that family at N in every
 bin, for any family with several orders: the Bernstein ones,
 `exponential`, `power`, `bwzredux` (e.g. `--order fewzbern=4
-exponential=3 power=3`).
+exponential=3 power=3`); it overrides `--fixed-bern-order` for that
+family. A bin where that order did not converge or fails the goodness of
+fit, or that has no F-test pick of the family, leaves the family out
+(`fitlib/makeWorkspaces.py` says so). `--lowest-order` takes instead, in
+each bin, every family's lowest order that passes the goodness of fit
+(where the F-test starts); it writes the same `_families` files, so give
+it its own `--wsdir`.
 
 **`biasStudy.py`**
 - `-c`, `-b`, `-y`.
@@ -434,13 +446,17 @@ exponential=3 power=3`).
   stay truths). The Run 2 note used Landau × Bernstein only as a truth.
 - `--metric median|mean`: the quoted Bias. Median by default for the
   envelope (flashggFinalFit), mean for `single` and `core` (the Run 2 note).
-- `--combine-opts`, `--seed`, `--force`, `--dry-run`, `--only run|report`.
+- `--combine-opts`, `--seed`, `--force`, `--dry-run`, `--pdf`,
+  `--only run|report`.
+- `--only gof` (with `--mode single`): the χ² p-value of every toy fit, from
+  the fit files.
 - `--only prepare` (no fits) and `--only fit --truth I [--fit J]` (one test,
   from what prepare wrote): the stages `submitBias.py` runs on Slurm.
 
 **`submitBias.py`**: the `biasStudy.py` options it passes on (`-c`, `-b`,
 `-y`, `--mode single|envelope`, `--carddir`, `--outdir`, `--plotdir`,
-`--inject`, `--ntoys`, `--toys-per-job`, `--seed`, `--combine-opts`), and
+`--inject`, `--ntoys`, `--toys-per-job`, `--seed`, `--combine-opts`,
+`--r-width`, `--rrange`), and
 `--partition` (default `submit`), `--time-prepare`, `--time-fit` (12 h),
 `--time-report`, `--mem` (per CPU), `--prepare-cpus` (8), `--max-running`
 (array `%N`), `--container`, `--no-report`, `--dry-run`.

@@ -22,10 +22,10 @@ import math
 
 import ROOT
 
-from fitlib.gof import CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD, \
-    merge_chi2_bins
+from fitlib.gof import CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD, chi2_test
 
-BIN_GEV = 1.0           # chi2 binning, as bkgFit.py's
+BIN_GEV = 1.0           # chi2 bins (bkgFit.py's are 0.1 GeV); both merged
+                        # by significance (fitlib/gof.py)
 NSUB = 5                # expectation: midpoints of NSUB slices per bin
 TRACKED = "trackedParam_"
 Q_BEST = -1.0           # quantileExpected of the best-fit row
@@ -35,24 +35,8 @@ def find_add(pdf, multi):
     """The extended RooAddPdf with a term that holds `multi`, under pdf
     (a RooSimultaneous of one channel, a RooProdPdf with the constraints,
     or the RooAddPdf itself)."""
-    if pdf.InheritsFrom("RooAddPdf"):
-        if (pdf.coefList().getSize() == pdf.pdfList().getSize()
-                and any(p.dependsOn(multi) for p in pdf.pdfList())):
-            return pdf
-    if pdf.InheritsFrom("RooSimultaneous"):
-        for label in category_labels(pdf.indexCat()):
-            sub = pdf.getPdf(label)
-            if sub:
-                found = find_add(sub, multi)
-                if found:
-                    return found
-    if pdf.InheritsFrom("RooProdPdf"):
-        for p in pdf.pdfList():
-            if p.dependsOn(multi):
-                found = find_add(p, multi)
-                if found:
-                    return found
-    return None
+    return next((add for add in channel_adds(pdf)
+                 if any(p.dependsOn(multi) for p in add.pdfList())), None)
 
 
 def category_labels(cat):
@@ -109,16 +93,21 @@ class Channel:
     def binned(self, data, name="h_toy"):
         """The data (a RooDataSet or RooDataHist) in the chi2 bins, with
         sqrt(N) errors."""
-        h = ROOT.TH1D(name, "", len(self.edges) - 1, self.edges[0],
-                      self.edges[-1])
-        h.SetDirectory(0)
-        xname = self.x.GetName()
-        for i in range(data.numEntries()):
-            row = data.get(i)
-            h.Fill(row.getRealValue(xname), data.weight())
-        for b in range(1, h.GetNbinsX() + 1):
-            h.SetBinError(b, math.sqrt(max(h.GetBinContent(b), 0.0)))
-        return h
+        return binned(data, self.x, self.edges, name)
+
+
+def binned(data, x, edges, name):
+    """The data (a RooDataSet or RooDataHist) in x, as a TH1D with the
+    uniform bins of `edges` and sqrt(N) errors."""
+    h = ROOT.TH1D(name, "", len(edges) - 1, edges[0], edges[-1])
+    h.SetDirectory(0)
+    xname = x.GetName()
+    for i in range(data.numEntries()):
+        row = data.get(i)
+        h.Fill(row.getRealValue(xname), data.weight())
+    for b in range(1, h.GetNbinsX() + 1):
+        h.SetBinError(b, math.sqrt(max(h.GetBinContent(b), 0.0)))
+    return h
 
 
 def chi2_pvalue(h_data, expected, npar, threshold=None):
@@ -131,10 +120,8 @@ def chi2_pvalue(h_data, expected, npar, threshold=None):
     h_exp.SetDirectory(0)
     for b, e in enumerate(expected):
         h_exp.SetBinContent(b + 1, e)
-    chi2, nbins = merge_chi2_bins(h_data, h_exp, 0.0, 0.0, threshold)
-    ndf = nbins - npar
-    p = ROOT.TMath.Prob(chi2, ndf) if ndf > 0 else 0.0
-    return chi2, ndf, p
+    r = chi2_test(h_data, h_exp, 0.0, 0.0, npar, threshold)
+    return r["chi2"], r["ndf"], r["pvalue"]
 
 
 def read_tracked(path, names):

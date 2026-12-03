@@ -6,29 +6,8 @@ from ROOT import RooExponential, RooAddPdf, RooGenericPdf, RooArgList, RooFormul
 from . import agnostic, bwz, dyCore, fewz, mcCore
 
 class PDFDefinitions:
-    """Centralized PDF definitions for signal and background fits"""
+    """Centralized PDF definitions for background fits"""
     
-    @staticmethod
-    def create_signal_pdfs(x, tag, suffix=""):
-        """Create double Crystal Ball signal PDFs"""
-        cb_mu = RooRealVar(f'cb_mu{suffix}{tag}', 'cb_mu', 125., 120., 130.)
-        cb_sigma = RooRealVar(f'cb_sigma{suffix}{tag}', 'cb_sigma', 2., 0.5, 6.)
-        cb_alphaL = RooRealVar(f'cb_alphaL{suffix}{tag}', 'cb_alphaL', 1.5, 0.1, 3.)
-        cb_alphaR = RooRealVar(f'cb_alphaR{suffix}{tag}', 'cb_alphaR', 1.5, 0.1, 3.)
-        cb_nL = RooRealVar(f'cb_nL{suffix}{tag}', 'cb_nL', 5., 0.1, 50.)
-        cb_nR = RooRealVar(f'cb_nR{suffix}{tag}', 'cb_nR', 5., 0.1, 50.)
-
-        pdf_cb = RooDoubleCBFast(f'crystal_ball{suffix}{tag}', 'crystal_ball', x, 
-                                 cb_mu, cb_sigma, cb_alphaL, cb_nL, cb_alphaR, cb_nR)
-
-        return {
-            'pdf': pdf_cb,
-            'params': {
-                'mu': cb_mu, 'sigma': cb_sigma, 'alphaL': cb_alphaL,
-                'alphaR': cb_alphaR, 'nL': cb_nL, 'nR': cb_nR
-            }
-        }
-
     @staticmethod
     def create_bkg_pdfs(x, tag, mc_core=None):
         """
@@ -174,7 +153,7 @@ MH_REF = 125.0            # reference mass the shape is fitted at
 SCALE_UNC = 0.002         # 0.2% muon momentum scale
 RES_UNC = 0.05            # 5% muon momentum resolution
 
-# signal starting values and bounds, as in create_signal_pdfs
+# signal starting values and bounds
 BOUNDS = {
     "mu":     (MH_REF, 120.0, 130.0),
     "sigma":  (2.0,      0.5,   6.0),
@@ -207,9 +186,11 @@ BKG_FAMILIES = {
     **agnostic.FAMILIES,                # expconst, powconst, landbern
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
 }
+# {member: family}
+FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
-# The default candidates of bkgFit.py: the families of the Run 2 H->mumu
-# analysis note, Sec. 5.3, the physics-inspired 5.1-5.5 and the agnostic
+# The families of the Run 2 H->mumu analysis note, Sec. 5.3 (bkgFit.py
+# --all-run2), the physics-inspired 5.1-5.5 and the agnostic
 # 5.6-5.11. Every parameter floats on data; FEWZ is the only fixed input.
 RUN2_FAMILIES = [
     "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5
@@ -268,9 +249,8 @@ BERN_COEFFICIENTS = "squared"
 def bern_members(names):
     """The members of `names` that have Bernstein parameters (order >= 1
     of a Bernstein family: not bwz)."""
-    fam_of = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
     bern = set(bern_families())
-    return [n for n in names if fam_of.get(n) in bern and member_order(n)]
+    return [n for n in names if FAMILY_OF.get(n) in bern and member_order(n)]
 
 
 def check_bern_coefficients(prov, names, source):
@@ -348,7 +328,7 @@ def model_label(name):
     unknown names as given."""
     if name in MEMBER_LABEL:
         return MEMBER_LABEL[name]
-    fam = next((f for f, ms in BKG_FAMILIES.items() if name in ms), None)
+    fam = FAMILY_OF.get(name)
     if fam not in FAMILY_LABEL:
         return name
     return FAMILY_LABEL[fam].format(n=name[len(name.rstrip("0123456789")):])
@@ -385,14 +365,8 @@ def dscb_class():
     return cls, "RooDoubleCBFast"
 
 
-def RooDoubleCBFast(*args):
-    """Used by create_signal_pdfs: the class from dscb_class(), so this module
-    imports without Combine."""
-    return dscb_class()[0](*args)
-
-
 def create_signal_pdf(x, tag, scale_unc=None, res_unc=None, correlated=True):
-    """DSCB from create_signal_pdfs, with the mass hypothesis and the two
+    """DSCB on BOUNDS, with the mass hypothesis and the two
     shape nuisances in its mean and width:
 
         mean  = (cb_mu + MH - MH_REF) * (1 + scale_unc * CMS_scale_m)
@@ -406,8 +380,8 @@ def create_signal_pdf(x, tag, scale_unc=None, res_unc=None, correlated=True):
     res_unc = RES_UNC if res_unc is None else res_unc
     cls, cls_name = dscb_class()
 
-    out = PDFDefinitions.create_signal_pdfs(x, f"_{tag}")
-    nom = out['params']
+    nom = {k: RooRealVar(f"cb_{k}_{tag}", f"cb_{k}", *BOUNDS[k])
+           for k in ("mu", "sigma", "alphaL", "alphaR", "nL", "nR")}
 
     mh = RooRealVar("MH", "Higgs mass hypothesis", MH_REF, 120., 130.)
     mh.setConstant(True)
@@ -420,8 +394,7 @@ def create_signal_pdf(x, tag, scale_unc=None, res_unc=None, correlated=True):
     sigma = ROOT.RooFormulaVar(f"cb_sigmaEff_{tag}", "sigmaEff",
                                f"@0*(1 + {res_unc}*@1)",
                                RooArgList(nom['sigma'], nuis['res']))
-    # replaces the bare DSCB of create_signal_pdfs; bwsHrare.py looks it up
-    # as crystal_ball_<tag>
+    # bwsHrare.py looks it up as crystal_ball_<tag>
     pdf = cls(f"crystal_ball_{tag}", "crystal_ball", x, mean, sigma,
               nom['alphaL'], nom['nL'], nom['alphaR'], nom['nR'])
 
@@ -430,8 +403,7 @@ def create_signal_pdf(x, tag, scale_unc=None, res_unc=None, correlated=True):
                  "cfg": {"scale_unc": scale_unc, "res_unc": res_unc,
                          "correlated": correlated, "mh_ref": MH_REF,
                          "pdf_class": cls_name,
-                         "model": "double-sided Crystal Ball"},
-                 "keep": out}
+                         "model": "double-sided Crystal Ball"}}
 
 
 def create_bkg_pdf(x, tag, name, mc_core=None):

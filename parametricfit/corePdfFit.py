@@ -64,9 +64,6 @@ import bkgFit
 from fitlib import bdtBins, config, corePdf, style
 from fitlib import pdfDefinitions as pdefs
 
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
-
 
 def read_json(path):
     if not os.path.isfile(path):
@@ -386,8 +383,7 @@ def main():
                           f"({r['bins'][bd['bin']]['pvalue']:.3f})"
                           for bd in bins) + flag)
         at_zero = [k for k, v in r["values"].items()
-                   if (k.startswith("smf_") or
-                       k.startswith(corePdf.POSITIVE_PREFIXES))
+                   if k.startswith("smf_")
                    and v < 1e-3 * corePdf.POSITIVE_RANGE[1]]
         if at_zero:
             print(f"{'':<11}  note: at the 0 bound: {', '.join(at_zero)}; "

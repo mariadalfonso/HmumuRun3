@@ -41,7 +41,7 @@ The note writes the exponentials in m itself, not in m - 125; so does this
 file, except BWZRedux. There e^(a m + b m^2) has a and b almost fully
 correlated (m^2 ~ 2 m0 m over the window) and on scales 1e4 apart, so
 Minuit forces its covariance positive-definite (status 1) on every fit,
-and bkgFit.py drops it. e^(a t + b t^2) is the same family (a, b map
+which bkgFit.py keeps only as flagged (and drops with --strict-status). e^(a t + b t^2) is the same family (a, b map
 linearly onto the note's; the constant goes into the normalisation): the
 same minimum, and toy fits converge with an accurate covariance about
 70% of the time. bwzredux1 and 2 use the same t. In the window m > mZ,
@@ -51,6 +51,9 @@ Everything is a formula string in standard RooFit classes, so the same
 functions work in conda, in the Combine container and in Combine, as for
 dyCore.py.
 """
+
+import functools
+import math
 
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
@@ -100,13 +103,6 @@ def _bw(m, expo, c=None):
     return f"({_GZ}*exp({expo})/{den})"
 
 
-def _binom(n, k):
-    out = 1
-    for i in range(k):
-        out = out * (n - i) // (i + 1)
-    return out
-
-
 def bernstein(u, coefs):
     """sum_k coefs[k]^2 C(n,k) u^k (1-u)^(n-k), n = len(coefs) - 1: every
     coefficient squared (BERN_RANGE), so the sum is >= 0 for u in [0, 1].
@@ -114,10 +110,39 @@ def bernstein(u, coefs):
     n = len(coefs) - 1
     terms = []
     for k, ck in enumerate(coefs):
-        t = ([f"{_binom(n, k)}*{ck}*{ck}"] + [u] * k
+        t = ([f"{math.comb(n, k)}*{ck}*{ck}"] + [u] * k
              + [f"(1-{u})"] * (n - k))
         terms.append("*".join(t))
     return "(" + "+".join(terms) + ")"
+
+
+def window_u(x):
+    """x's window mapped onto [0, 1], as a formula term in @0."""
+    lo, hi = x.getMin(), x.getMax()
+    return f"((@0-{lo!r})/{hi - lo!r})"
+
+
+def add_var(params, tag, key, init, rng, step):
+    """RooRealVar <key>_<tag>, stored as params[key]."""
+    params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
+    v.setError(step)        # Minuit's first step
+    return v
+
+
+def bern_products(x, tag, name, shape, base, bern, u):
+    """{<name>n: shape x Bern_n} for n = 1..len(bern), as RooGenericPdfs
+    <name>n_<tag>. base: the formula's leading arguments (x first, as @0,
+    then any of `shape`'s parameters); bern: c1, c2, ... after them."""
+    pdfs = {}
+    for n in range(1, len(bern) + 1):
+        args = RooArgList()
+        for v in list(base) + bern[:n]:
+            args.add(v)
+        coefs = ["1.0"] + [f"@{len(base) + i}" for i in range(n)]
+        pdfs[f"{name}{n}"] = RooGenericPdf(
+            f"{name}{n}_{tag}", f"{name}{n}",
+            f"{shape}*{bernstein(u, coefs)}", args)
+    return pdfs
 
 
 def create_pdfs(x, tag):
@@ -126,13 +151,8 @@ def create_pdfs(x, tag):
     Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
     """
     lo, hi = x.getMin(), x.getMax()
-    u = f"((@0-{lo!r})/{hi - lo!r})"
     params, pdfs = {}, {}
-
-    def var(key, init, rng, step):
-        params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
-        v.setError(step)        # Minuit's first step
-        return v
+    var = functools.partial(add_var, params, tag)
 
     # ---- BWZ (5.4) and BWZ x Bern_n (5.1) ------------------------------
     a = var("bwzbern_a", A_INIT, A_RANGE, A_STEP)
@@ -140,14 +160,8 @@ def create_pdfs(x, tag):
             for k in range(1, MAX_ORDER + 1)]
     pdfs["bwz"] = RooGenericPdf(f"bwz_{tag}", "bwz", _bw("@0", "@1*@0"),
                                 RooArgList(x, a))
-    for n in range(1, MAX_ORDER + 1):
-        args = RooArgList(x, a)
-        for v in bern[:n]:
-            args.add(v)
-        coefs = ["1.0"] + [f"@{i + 2}" for i in range(n)]
-        pdfs[f"bwzbern{n}"] = RooGenericPdf(
-            f"bwzbern{n}_{tag}", f"bwzbern{n}",
-            f"{_bw('@0', '@1*@0')}*{bernstein(u, coefs)}", args)
+    pdfs.update(bern_products(x, tag, "bwzbern", _bw("@0", "@1*@0"),
+                              [x, a], bern, window_u(x)))
 
     # ---- BWZGamma (5.2) ------------------------------------------------
     a = var("bwzgamma_a", A_INIT, A_RANGE, A_STEP)

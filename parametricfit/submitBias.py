@@ -1,5 +1,6 @@
 """
-submitBias.py -- biasStudy.py on Slurm (SubMIT): one job per test.
+submitBias.py -- biasStudy.py on Slurm (SubMIT): a prepare job per bin,
+then one fit job per test (a Slurm array).
 
     python submitBias.py -c ggHcat -b bdt0 bdt1 bdt2 bdt3 bdt4 -y Run3 \
         --carddir WS_Run3_5bins --outdir BIAS_5bins_v2 --ntoys 1000
@@ -12,8 +13,9 @@ stages, chained with Slurm dependencies:
               the r range (Asimov), the expected significances and every
               toy (GenerateOnly, in --toys-per-job chunks); no fits.
   2. fit      one array task per test: biasStudy.py --only fit --truth I
-              --fit J. All --ntoys toys of truth I, fitted with J. Starts
-              when every prepare job has succeeded.
+              --fit J (no --fit with --mode envelope). All --ntoys toys of
+              truth I, fitted with J (or the envelope). Starts when every
+              prepare job has succeeded.
   3. report   one job: biasStudy.py --only report, the matrices and the
               plots. Starts when the array has ended, however its tasks did.
 
@@ -37,7 +39,6 @@ import json
 import os
 import shlex
 import subprocess
-import sys
 
 from fitlib import config
 
@@ -225,4 +226,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

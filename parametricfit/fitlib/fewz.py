@@ -47,9 +47,10 @@ import ctypes
 import functools
 import os
 
-from ROOT import RooArgList, RooFit, RooGenericPdf, RooMsgService, RooRealVar, TFile
+from ROOT import RooFit, RooMsgService, TFile
 
-from .bwz import BERN_INIT, BERN_RANGE, BERN_STEP, bernstein
+from .bwz import (BERN_INIT, BERN_RANGE, BERN_STEP, add_var, bern_products,
+                  window_u)
 
 FEWZ_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "fewz_spline.root")
@@ -159,19 +160,10 @@ def create_pdfs(x, tag):
     PDFDefinitions.create_bkg_pdfs."""
     lo, hi = x.getMin(), x.getMax()
     core = spline_expr(lo, hi)
-    u = f"((@0-{lo!r})/{hi - lo!r})"
-    params, pdfs = {}, {}
-    for k in range(1, MAX_ORDER + 1):
-        key = f"fewzbern_c{k}"
-        params[key] = v = RooRealVar(f"{key}_{tag}", key, BERN_INIT,
-                                     *BERN_RANGE)
-        v.setError(BERN_STEP)       # Minuit's first step
-    for n in range(1, MAX_ORDER + 1):
-        args = RooArgList(x)
-        for k in range(1, n + 1):
-            args.add(params[f"fewzbern_c{k}"])
-        coefs = ["1.0"] + [f"@{k}" for k in range(1, n + 1)]
-        pdfs[f"fewzbern{n}"] = precise_integration(RooGenericPdf(
-            f"fewzbern{n}_{tag}", f"fewzbern{n}",
-            f"{core}*{bernstein(u, coefs)}", args))
+    params = {}
+    bern = [add_var(params, tag, f"fewzbern_c{k}", BERN_INIT, BERN_RANGE,
+                    BERN_STEP) for k in range(1, MAX_ORDER + 1)]
+    pdfs = bern_products(x, tag, "fewzbern", core, [x], bern, window_u(x))
+    for pdf in pdfs.values():
+        precise_integration(pdf)
     return pdfs, params

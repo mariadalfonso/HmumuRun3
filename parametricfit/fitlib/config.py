@@ -10,8 +10,8 @@ can override it by assigning config.BINS_PER_GEV.
 import subprocess
 
 XLOW, XHIGH = 110.0, 150.0
-BINS_PER_GEV = 10         # 0.1 GeV bins, matching SIGfits.py and fitBkg.
-                          # Checked with a closure-test scan (see README):
+BINS_PER_GEV = 10         # 0.1 GeV bins, matching analysis/FITS/SIGfits.py
+                          # (fitBkg). Checked with a closure-test scan:
                           # unbiased at -0.11% +/- 0.25% on sigma. Anything
                           # from 0.1 to 0.5 GeV is fine; 1.0 GeV biases sigma
                           # by +2%. Override with --bins-per-gev.

@@ -103,28 +103,24 @@ import ROOT
 
 from fitlib import bdtBins, bkgTable, config, fewz, mcCore, style
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
-                        merge_chi2_bins)
+                        chi2_test, pdf_histogram)
 from fitlib import pdfDefinitions as pdefs
 
 
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
-for _i in range(ROOT.RooMsgService.instance().numStreams()):
-    ROOT.RooMsgService.instance().getStream(_i).removeTopic(ROOT.RooFit.Plotting)
 fewz.quiet_bin_integrator()      # its RooBinIntegrator warning, every fit
 
 # ---------------------------------------------------------------------------
 # blinding
 # ---------------------------------------------------------------------------
-# Blinded window for the BACKGROUND FIT (see the module docstring for why
-# it is narrower than `isH`). Everything downstream -- the named ranges,
-# the chi2 bin merging, the shaded box on the plot, f_sb and so the
-# extrapolated norm -- follows from these two numbers.
+# Blinded window for the BACKGROUND FIT, narrower than the analysis's
+# `isH` (115-135): the fit only needs the signal region masked, and 120-130
+# leaves 30 of the 40 GeV to constrain the shape. Everything downstream --
+# the named ranges, the chi2 bin merging, the shaded box on the plot, f_sb
+# and so the extrapolated norm -- follows from these two numbers.
 SR_LO, SR_HI = 120.0, 130.0        # blinded Higgs signal region
 R_SB_LOW = "sbLow"                 # 110 - 120
 R_SB_HIGH = "sbHigh"               # 130 - 150
 R_FULL = "full"
-R_SR = "sr"
 
 # ---------------------------------------------------------------------------
 # model selection
@@ -172,8 +168,8 @@ RATIO_NDIV = 503
 def load_data(category, binMVA, year, nbins):
     """Full-range data histogram, from prepareFits."""
     from fitlib.prepareFits import getHisto
-    h = getHisto(nbins, config.XLOW, config.XHIGH, False, category, year,
-                 False, binMVA or "incl")
+    h = getHisto(nbins, config.XLOW, config.XHIGH, category, year,
+                 binMVA or "incl")
     h.SetDirectory(0)
     return h
 
@@ -184,7 +180,6 @@ def setup_ranges(x):
     x.setRange(R_FULL, config.XLOW, config.XHIGH)
     x.setRange(R_SB_LOW, config.XLOW, SR_LO)
     x.setRange(R_SB_HIGH, SR_HI, config.XHIGH)
-    x.setRange(R_SR, SR_LO, SR_HI)
     # RooFit takes a comma-separated list of named ranges, so the union is
     # expressed at use time rather than as its own range
     return f"{R_SB_LOW},{R_SB_HIGH}"
@@ -323,26 +318,7 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
             "sb_fraction": itg_sb, "result": res}
 
 
-def pdf_histogram(x, h_data, pdf, norm_full, name):
-    """Expectation per bin on h_data's binning, as a TH1 for the merge.
-
-    Same convention as sideband_chi2: pdf.getVal(nset) is normalised over
-    the FULL window, so the expectation is norm_full * density * binwidth.
-    """
-    h = h_data.Clone(name)
-    h.SetDirectory(0)
-    h.Reset()
-    nset = ROOT.RooArgSet(x)
-    saved = x.getVal()
-    for i in range(1, h_data.GetNbinsX() + 1):
-        x.setVal(h_data.GetBinCenter(i))
-        h.SetBinContent(i, norm_full * pdf.getVal(nset)
-                        * h_data.GetBinWidth(i))
-    x.setVal(saved)
-    return h
-
-
-def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar, threshold=None):
+def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar):
     """chi2 over SIDEBAND BINS ONLY, with low-significance bins merged.
 
     A goodness-of-fit that included bins the fit never saw would not be a
@@ -350,23 +326,16 @@ def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar, threshold=None):
     so the expectation in a bin is norm_full * density * binwidth, with
     norm_full = full_yield(n_sb, fit) = n_sb / f_sb.
 
-    The merging is what makes the p-value trustworthy in the sparse tail;
-    set threshold = 0 to recover the unmerged, bin-by-bin chi2.
+    The merging is what makes the p-value trustworthy in the sparse tail.
     """
-    threshold = (CHI2_MIN_BIN_SIGNIFICANCE if threshold is None
-                 else threshold)
+    threshold = CHI2_MIN_BIN_SIGNIFICANCE
     h_pdf = pdf_histogram(x, h, pdf, norm_full, f"hpdf_{pdf.GetName()}")
-    chi2, nbins = merge_chi2_bins(h, h_pdf, SR_LO, SR_HI, threshold)
-    ndf = nbins - npar
-    if ndf <= 0:
-        print(f"  warning: {pdf.GetName()} left {nbins} merged chi2 bins "
-              f"for {npar} parameters -- no degrees of freedom")
-    p = ROOT.TMath.Prob(chi2, ndf) if ndf > 0 else 0.0
-    return {"chi2": chi2, "ndf": ndf,
-            "chi2_ndf": chi2 / ndf if ndf > 0 else -1.0,
-            "pvalue": p, "n_bins": nbins,
-            "n_bins_raw": len(sb_idx),
-            "chi2_threshold": threshold}
+    rec = chi2_test(h, h_pdf, SR_LO, SR_HI, npar, threshold)
+    if rec["ndf"] <= 0:
+        print(f"  warning: {pdf.GetName()} left {rec['n_bins']} merged chi2 "
+              f"bins for {npar} parameters -- no degrees of freedom")
+    rec.update({"n_bins_raw": len(sb_idx), "chi2_threshold": threshold})
+    return rec
 
 
 # Bernstein-type families: the prefix of their coefficient names. c0 is
@@ -479,6 +448,15 @@ def ftest(fits, family, failed=None, gof_ok=None):
 # plots
 # ---------------------------------------------------------------------------
 
+def blind_box(y_lo, y_hi):
+    """The grey box over the blinded SR, drawn on the current pad."""
+    box = ROOT.TBox(SR_LO, y_lo, SR_HI, y_hi)
+    box.SetFillColorAlpha(ROOT.kGray, 0.35)
+    box.SetLineWidth(0)
+    box.Draw("same")
+    return box
+
+
 def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
                   sb_range, save_pdf, nbins, n_sb, labels=None,
                   best_tag="best"):
@@ -533,8 +511,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
 
     bw = (config.XHIGH - config.XLOW) / nbins
     frame.SetTitle(f";;Events / {bw:.2f} GeV")
-    style._style_ratio_axis(frame.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    frame.GetYaxis().SetTitleOffset(MAIN_Y_TITLE_OFFSET)
+    style._style_ratio_axis(frame.GetYaxis(), MAIN_Y_TITLE_OFFSET)
     frame.GetXaxis().SetLabelSize(0)
     frame.GetXaxis().SetTitleSize(0)
     frame.SetMinimum(0.0)
@@ -594,10 +571,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     frame.Draw()
 
     # shade the blinded region so it cannot be mistaken for empty data
-    box = ROOT.TBox(SR_LO, 0.0, SR_HI, frame.GetMaximum())
-    box.SetFillColorAlpha(ROOT.kGray, 0.35)
-    box.SetLineWidth(0)
-    box.Draw("same")
+    box = blind_box(0.0, frame.GetMaximum())
     frame.Draw("same")
 
     keep = [box]
@@ -641,10 +615,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     one.SetLineColor(style.fit_color())
     one.SetLineWidth(2)
     one.Draw("same")
-    rbox = ROOT.TBox(SR_LO, RATIO_LO, SR_HI, RATIO_HI)
-    rbox.SetFillColorAlpha(ROOT.kGray, 0.35)
-    rbox.SetLineWidth(0)
-    rbox.Draw("same")
+    rbox = blind_box(RATIO_LO, RATIO_HI)
     rframe.Draw("axis same")
     keep += [one, rbox] + rgraphs
 
