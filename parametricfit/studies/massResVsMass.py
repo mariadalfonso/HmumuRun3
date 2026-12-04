@@ -1,52 +1,38 @@
 """
 massResVsMass.py -- relative mass resolution versus invariant mass.
 
-Plots the per-event RELATIVE mass error, sigma_m/m, against the invariant
-mass, for one or more signal samples and for both mass definitions in the
-snapshots:
+Plots the per-event relative mass error, sigma_m/m, against the mass, for
+one or more signal samples and both mass definitions in the snapshots:
 
     preFSR   HiggsCandMass      / HiggsCandMassErr
     postFSR  HiggsCandCorrMass  / HiggsCandCorrMassErr
 
-A variant is a PAIR: mixing the post-FSR mass with the pre-FSR error would
-be wrong, so they are never selected independently.
+(a variant is always a mass with its own error branch).
 
     sigma_m / m = 0.5 * sqrt((sigma_1/pT1)^2 + (sigma_2/pT2)^2)
 
-The 0.5 is there because each momentum enters the mass under a square
-root. Multiplying by m gives the absolute error in GeV, which is what is
-directly comparable with a fitted cb_sigma, so both are available here:
---absolute switches the y axis over.
+--absolute plots m * sigma_m/m in GeV instead, comparable with a fitted
+cb_sigma.
 
 What it draws
 -------------
-  <tag>_2d        2D map of sigma_m/m versus m, one per sample, with the
-                  median and the 16-84% band drawn over it. The map shows
-                  the correlation; the band is what you would quote.
+  <tag>_2d        2D map of sigma_m/m versus m per sample, with the median
+                  and the 16-84% band over it.
 
-  profile         median sigma_m/m versus m, one curve per sample, on one
-                  set of axes. Written only when there is MORE THAN ONE
-                  sample (or with --force-profile): for a single sample the
-                  same median and band are already drawn on its 2D map, and
-                  the pre/post-FSR comparison is covered by fsr_compare.
+  profile         median sigma_m/m versus m, one curve per sample; only with
+                  more than one sample (or --force-profile), since the 2D
+                  map already shows it.
 
-  <tag>_1d        distribution of sigma_m/m integrated over the window,
-                  one curve per sample, with the median marked.
+  <tag>_1d        sigma_m/m over the window, one curve per sample, with the
+                  median marked.
 
-  fsr_compare     pre- versus post-FSR median for each sample (dashed vs
-                  solid). With --variant both, this is the plot the whole
-                  exercise is for: FSR recovery puts the radiated photon
-                  back into the mass, so the solid curve should sit BELOW
-                  the dashed one. The console also prints the change in
-                  the integrated median per sample.
+  fsr_compare     pre- (dashed) versus post-FSR (solid) median per sample,
+                  with --variant both; FSR recovery should put the solid
+                  curve below the dashed one. The console prints the change
+                  in the integrated median.
 
-Why the mass dependence matters
--------------------------------
-A signal shape fitted over 110-150 GeV assumes the resolution is constant
-across the window. sigma_m/m is roughly flat in m by construction (it is a
-ratio), but the ABSOLUTE error is not -- it grows with m. If the relative
-error also slopes, the constant-width assumption is worse than it looks,
-and the residual oscillation in the single-DSCB pull may be partly this.
+A signal shape fitted over 110-150 GeV assumes a constant resolution; if
+sigma_m/m slopes in m, part of the single-DSCB pull oscillation may be this.
 
 Usage
 -----
@@ -60,7 +46,6 @@ Usage
 
 import argparse
 from array import array
-import json
 import os
 from datetime import datetime, timezone
 
@@ -71,20 +56,12 @@ from fitlib.config import git_commit, XLOW, XHIGH
 from fitlib.prepareFits import (ROOTFILES_DIR, SELMVA, SIGNAL_TAGS,
                          SIGNAL_YEAR_GROUPS, expand_year, get_signal_files,
                          normalize_year)
-# The |eta| topology comes from fitEtaBins rather than being redefined
-# here, so BB/BE/EE mean exactly the same thing in both scripts and
-# changing ETA_EDGES changes both. Importing it is safe: everything in
-# that module is behind a __main__ guard.
+# BB/BE/EE exactly as in fitEtaBins
 from studies.fitEtaBins import ETA_EDGES, eta_bins
-
-ROOT.gROOT.SetBatch(True)
-ROOT.TH1.SetDefaultSumw2(True)
 
 TREE = "events"
 
-# The two mass definitions in the snapshots. Each has its own relative-error
-# branch, so a variant is a (mass, relative error) PAIR -- mixing the
-# post-FSR mass with the pre-FSR error, or vice versa, would be wrong.
+# variant -> (mass, its relative-error branch, description)
 VARIANTS = {
     "preFSR":  ("HiggsCandMass", "HiggsCandMassErr",
                 "pre FSR corr."),
@@ -102,63 +79,31 @@ ABS_MAX = 6.0                        # GeV, when --absolute
 # quantiles drawn as the band, and the one drawn as the central curve
 Q_LO, Q_MID, Q_HI = 0.16, 0.50, 0.84
 
-PALETTE_RGB = [
-    style.FIT_COLOR_RGB,
-    (31, 78, 158),
-    (34, 139, 34),
-    (230, 159, 0),
-    (128, 64, 160),
-    (0, 158, 176),
-]
-
-CMS_EXTRA_OFFSET = 2.4
-
-# The header is sized from the pad top margin, and ROOT scales NDC text by
-# the pad's SHORTER side. Every canvas here is square, which makes the
-# header noticeably larger than on sigFit's 600x420 fit pads, so scale it
-# down. Applied to the 1D plots, which keep sigFit's one-line header.
+# Square canvases make the cms_label header larger than on the 600x420 fit
+# pads: shrink it on the 1D plots.
 CMS_SCALE = 0.72
 
-# Mass slices for the sigma_m/m distribution. These need NOT partition the
-# window -- the script reports any gap or overlap rather than silently
-# adjusting them, because a deliberate gap (skipping the peak, say) and an
-# accidental one look identical in the code.
-# Mass slices for the sigma_m/m distributions, overlaid within each |eta|
-# category. 5 GeV steps across the peak region: close enough together that
-# the populations are comparable, which the earlier 110-120 / 120-130 /
-# 130-150 split was not (93% of ggH landed in the middle slice).
-#
-# These deliberately do NOT cover the full window -- 110-115 and 135-150
-# are left out because they hold almost no signal. The startup coverage
-# check will say so; that note is expected here, not a warning.
+# Mass slices for the sigma_m/m distributions, 5 GeV across the peak. They
+# need not partition the window (gaps and overlaps are reported, not
+# fixed): 110-115 and 135-150 hold almost no signal, so that note is
+# expected.
 MASS_SLICES = [(115.0, 120.0), (120.0, 125.0),
                (125.0, 130.0), (130.0, 135.0)]
 
-# |eta| topology split. The same BB/BE/EE categories fitEtaBins uses, so
-# the resolution seen here can be matched against the sigma fitted there.
 ETA_DERIVED = {
     "absEta1": "(float)std::abs(Muon1_eta)",
     "absEta2": "(float)std::abs(Muon2_eta)",
 }
 
-# Mass range DRAWN on the 2D map. The histograms are still booked over the
-# full [XLOW, XHIGH] window, so the quantiles, the profiles and the JSON are
-# unaffected -- only the view zooms. Outside ~115-135 the map is a sparse
-# scatter that compresses the interesting region.
+# Mass range drawn on the 2D map; the histograms (quantiles, profiles,
+# JSON) still cover the full window.
 MAP_MASS_RANGE = (115.0, 135.0)
 
-# Log z on the 2D map. The occupancy spans orders of magnitude -- the peak
-# cell holds a few hundred times what a tail cell does -- so on a linear
-# scale everything outside the core reads as the lowest colour. Log z shows
-# the tail structure instead, at the cost of making the core look less
-# dominant than it is.
+# Log z on the 2D map, to see the tail occupancy rather than only the core.
 MAP_LOGZ = False
 
-# The 2D map puts EVERYTHING above the frame instead, in two lines with a
-# left- and a right-aligned item each (the ATLAS convention). Nothing then
-# sits on top of the colour map, which is the only reliable way to keep it
-# legible whatever the palette and wherever the events fall. The price is a
-# taller top margin.
+# The 2D map's header: two lines above the frame (taller top margin), so
+# nothing sits on the colour map.
 HDR_TOP_MARGIN = 0.135
 HDR_CMS_SIZE = 0.046
 HDR_SUB_SIZE = 0.032
@@ -244,60 +189,8 @@ def parse_args():
 
 
 # ---------------------------------------------------------------------------
-# style (from sigFit, as in fitEtaBins.py)
+# style
 # ---------------------------------------------------------------------------
-
-def color(i):
-    return ROOT.TColor.GetColor(*PALETTE_RGB[i % len(PALETTE_RGB)])
-
-
-def make_canvas(name, width=None, right=None):
-    c = ROOT.TCanvas(name, "", width or style.CANVAS_W, style.CANVAS_H)
-    c.SetTopMargin(style.PAD_TOP_MARGIN)
-    c.SetBottomMargin(style.PAD_BOTTOM_MARGIN)
-    c.SetLeftMargin(style.PAD_LEFT_MARGIN)
-    c.SetRightMargin(style.PAD_RIGHT_MARGIN if right is None else right)
-    c.SetTickx()
-    c.SetTicky()
-    return c
-
-
-def cms_label(pad, year, scale=1.0):
-    """style.cms_label with the "Internal" offset scaled to this pad.
-
-    `scale` shrinks the whole header. Returns the TLatex so the caller
-    keeps it alive.
-    """
-    pad.cd()
-    t, l, r = pad.GetTopMargin(), pad.GetLeftMargin(), pad.GetRightMargin()
-    y = 1 - t + 0.2 * t
-    size = style.CMS_TEXT_SIZE_FRAC * t * scale
-
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextColor(ROOT.kBlack)
-    tex.SetTextFont(61)
-    tex.SetTextAlign(11)
-    tex.SetTextSize(size)
-    tex.DrawLatex(l, y, style.CMS_TEXT)
-
-    if style.CMS_EXTRA_TEXT:
-        w = pad.GetWw() * pad.GetAbsWNDC()
-        h = pad.GetWh() * pad.GetAbsHNDC()
-        dx = CMS_EXTRA_OFFSET * size * min(w, h) / w if w > 0 else 0.10
-        tex.SetTextFont(52)
-        tex.SetTextSize(style.EXTRA_OVER_CMS_TEXT_SIZE * size)
-        tex.DrawLatex(l + dx, y, style.CMS_EXTRA_TEXT)
-
-    lumi = config.get_lumi(year) if year else 0.0
-    tex.SetTextFont(42)
-    tex.SetTextAlign(31)
-    tex.SetTextSize(style.LUMI_TEXT_SIZE_FRAC * t * scale)
-    tex.DrawLatex(1 - r, y,
-                  ("%.1f fb^{-1} (%.1f TeV)" % (lumi, style.SQRT_S_TEV))
-                  if lumi > 0 else "(%.1f TeV)" % style.SQRT_S_TEV)
-    return tex
-
 
 def header_2d(pad, year, left2="", right2=""):
     """Two header lines ABOVE the frame.
@@ -310,16 +203,12 @@ def header_2d(pad, year, left2="", right2=""):
     pad.cd()
     t, l, r = pad.GetTopMargin(), pad.GetLeftMargin(), pad.GetRightMargin()
     top = 1.0 - t                       # NDC y of the frame's top edge
-    # The two lines sit close together: the second is a caption for the
-    # first, not a separate block. With TextAlign 11 the y is the baseline,
-    # so line 1 rises HDR_CMS_SIZE above y1 -- the gap must stay above that
-    # or the two will touch.
+    # baselines (align 11): the gap must exceed HDR_CMS_SIZE
     y1 = top + 0.42 * t
     y2 = top + 0.10 * t
 
-    w = pad.GetWw() * pad.GetAbsWNDC()
-    h = pad.GetWh() * pad.GetAbsHNDC()
-    scl = min(w, h) / w if w > 0 else 1.0
+    scl = style._short_side(pad)
+    scl = 1.0 if scl is None else scl
 
     tex = ROOT.TLatex()
     tex.SetNDC()
@@ -332,16 +221,14 @@ def header_2d(pad, year, left2="", right2=""):
     if style.CMS_EXTRA_TEXT:
         tex.SetTextFont(52)
         tex.SetTextSize(style.EXTRA_OVER_CMS_TEXT_SIZE * HDR_CMS_SIZE)
-        tex.DrawLatex(l + CMS_EXTRA_OFFSET * HDR_CMS_SIZE * scl, y1,
+        tex.DrawLatex(l + style.CMS_EXTRA_OFFSET * HDR_CMS_SIZE * scl, y1,
                       style.CMS_EXTRA_TEXT)
 
-    lumi = config.get_lumi(year) if year else 0.0
+    txt = style.lumi_text(year, warn=False)
     tex.SetTextFont(42)
     tex.SetTextAlign(31)
     tex.SetTextSize(HDR_SUB_SIZE)
-    tex.DrawLatex(1 - r, y1,
-                  ("%.1f fb^{-1} (%.1f TeV)" % (lumi, style.SQRT_S_TEV))
-                  if lumi > 0 else "(%.1f TeV)" % style.SQRT_S_TEV)
+    tex.DrawLatex(1 - r, y1, txt)
 
     if left2:
         tex.SetTextAlign(11)
@@ -352,20 +239,14 @@ def header_2d(pad, year, left2="", right2=""):
     return tex
 
 
-def style_axes(obj, xoff=1.15, yoff=1.55):
-    for ax, off in ((obj.GetXaxis(), xoff), (obj.GetYaxis(), yoff)):
-        ax.SetTitleFont(43)
-        ax.SetLabelFont(43)
-        ax.SetTitleSize(24)
-        ax.SetLabelSize(20)
-        ax.SetTitleOffset(off)
+def style_axes(obj):
+    style.style_axes(obj, 1.15, 1.55)
 
 
-def save(c, out, save_pdf):
-    os.makedirs(os.path.dirname(out), exist_ok=True)
-    c.SaveAs(out + ".png")
-    if save_pdf:
-        c.SaveAs(out + ".pdf")
+def cms_label(pad, year):
+    """The 1D plots' header, scaled down by CMS_SCALE."""
+    return style.cms_label(pad, year, scaled=True, scale=CMS_SCALE,
+                           warn=False)
 
 
 # ---------------------------------------------------------------------------
@@ -373,13 +254,9 @@ def save(c, out, save_pdf):
 # ---------------------------------------------------------------------------
 
 def quantile_profile(h2):
-    """Per-mass-column quantiles of the y distribution.
-
-    Returns (centres, lo, mid, hi, n) with one entry per x bin that has
-    entries. Quantiles rather than a TProfile mean: the relative-error
-    distribution has a long high tail, so the mean sits above the bulk and
-    the median is the honest "typical" value.
-    """
+    """Per-mass-column quantiles of the y distribution, (centres, lo, mid,
+    hi, n) for the x bins with entries. Quantiles, not a TProfile mean: the
+    long high tail pulls the mean above the bulk."""
     xs, los, mids, his, ns = [], [], [], [], []
     probs = array("d", [Q_LO, Q_MID, Q_HI])
     qs = array("d", [0.0, 0.0, 0.0])
@@ -414,7 +291,7 @@ def band_graph(xs, los, his, col):
 
 
 def median_graph(xs, mids, col, marker=None):
-    """Marker style defaults to sigFit's, so points match across scripts."""
+    """Median curve; the marker style defaults to the data style."""
     marker = style.DATA_MARKER_STYLE if marker is None else marker
     g = ROOT.TGraph(len(xs))
     for i, (xx, mm) in enumerate(zip(xs, mids)):
@@ -444,14 +321,12 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
         h2.GetXaxis().SetRangeUser(*MAP_MASS_RANGE)
 
     esfx = f"_{entry['eta']}" if entry.get("eta") else ""
-    c = make_canvas(f"c2d_{entry['sig']}_{entry['variant']}{esfx}",
-                    right=0.16)
+    c = style.canvas(f"c2d_{entry['sig']}_{entry['variant']}{esfx}",
+                     right=0.16, ticks=True)
     c.SetTopMargin(HDR_TOP_MARGIN)
     if MAP_LOGZ:
-        # An empty bin is 0, which has no place on a log axis: ROOT then
-        # drops it to the underflow colour, indistinguishable from a bin
-        # holding one event. Setting the floor just below 1 keeps the two
-        # apart -- empty stays blank, one event gets the lowest colour.
+        # floor just below 1: empty bins stay blank, one event gets the
+        # lowest colour
         c.SetLogz()
         h2.SetMinimum(0.5)
     ROOT.gStyle.SetPalette(MAP_PALETTE)
@@ -472,19 +347,15 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
             keep.append(g)
         keep.append(med)
 
-    # Sample only: the category is already in the output path, and a
-    # shorter caption keeps the whole second line on one row.
     keep.append(header_2d(
         c, year,
         left2=(f"{entry['sig']}, {entry['desc']}"
                + (f", {entry['eta']}" if entry.get("eta") else "")),
-        # "+/-1 sigma" is the usual shorthand for the 16-84% range. It is
-        # exact only for a Gaussian, and this distribution has a long high
-        # tail, so the band is not symmetric about the median.
+        # "+/-1 sigma": the 16-84% range (asymmetric here)
         right2="solid: median,  dashed: #pm1#sigma"))
 
     sfx = "_logz" if MAP_LOGZ else ""
-    save(c, f"{plotdir}/{entry['sig']}_2d_{entry['variant']}"
+    style.save(c, f"{plotdir}/{entry['sig']}_2d_{entry['variant']}"
             f"{esfx}{sfx}_{year}", save_pdf)
 
 
@@ -507,22 +378,18 @@ def plot_profile(entries, plotdir, year, label, ytit, save_pdf,
     frame.SetMaximum(hi + 0.35 * span)
     style_axes(frame)
 
-    c = make_canvas(f"cprof{suffix}")
+    c = style.canvas(f"cprof{suffix}", ticks=True)
     frame.Draw()
 
     keep = [frame]
-    leg = ROOT.TLegend(style.PAD_LEFT_MARGIN + 0.04,
+    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
                        1 - style.PAD_TOP_MARGIN - 0.04 - 0.05 * len(live),
                        style.PAD_LEFT_MARGIN + 0.40,
-                       1 - style.PAD_TOP_MARGIN - 0.04)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.028)
+                       1 - style.PAD_TOP_MARGIN - 0.04, 0.028)
 
     for i, e in enumerate(live):
         xs, los, mids, his, _ = e["prof"]
-        col = color(i)
+        col = style.color(i)
         band = band_graph(xs, los, his, col)
         band.Draw("F SAME")
         med = median_graph(xs, mids, col)
@@ -534,10 +401,7 @@ def plot_profile(entries, plotdir, year, label, ytit, save_pdf,
     leg.Draw()
     keep.append(leg)
 
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextFont(42)
-    tex.SetTextSize(0.026)
+    tex = style.latex(0.026)
     tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.40,
                   style.PAD_BOTTOM_MARGIN + 0.05,
                   "line: median   band: 16-84%")
@@ -545,8 +409,8 @@ def plot_profile(entries, plotdir, year, label, ytit, save_pdf,
                   style.PAD_BOTTOM_MARGIN + 0.02, label)
     keep.append(tex)
 
-    keep.append(cms_label(c, year, scale=CMS_SCALE))
-    save(c, f"{plotdir}/profile{suffix}_{year}", save_pdf)
+    keep.append(cms_label(c, year))
+    style.save(c, f"{plotdir}/profile{suffix}_{year}", save_pdf)
 
 
 def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
@@ -556,20 +420,14 @@ def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
     if not live:
         return
 
-    c = make_canvas(f"c1d{suffix}")
+    c = style.canvas(f"c1d{suffix}", ticks=True)
     keep = []
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.40,
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.40,
                        1 - style.PAD_TOP_MARGIN - 0.06 - 0.05 * len(live),
                        1 - style.PAD_RIGHT_MARGIN - 0.02,
-                       1 - style.PAD_TOP_MARGIN - 0.06)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.028)
+                       1 - style.PAD_TOP_MARGIN - 0.06, 0.028)
 
-    # Clone before scaling. Scaling e["h1"] in place would leave it
-    # normalised for every later consumer -- plot_eta_dist reads the same
-    # objects and reports their yields, which would then all read 1.
+    # clone before scaling: plot_eta_dist reads the raw yields
     ymax = 0.0
     shown = []
     for e in live:
@@ -582,7 +440,7 @@ def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
 
     for i, (e, h) in enumerate(shown):
         h.SetStats(0)
-        h.SetLineColor(color(i))
+        h.SetLineColor(style.color(i))
         h.SetLineWidth(3)
         h.SetTitle(f";{xtit};fraction of events")
         style_axes(h)
@@ -592,7 +450,7 @@ def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
         keep.append(h)
 
         ln = ROOT.TLine(e["median"], 0.0, e["median"], 1.05 * ymax)
-        ln.SetLineColor(color(i))
+        ln.SetLineColor(style.color(i))
         ln.SetLineStyle(ROOT.kDashed)
         ln.SetLineWidth(2)
         ln.Draw("SAME")
@@ -601,18 +459,15 @@ def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
     leg.Draw()
     keep.append(leg)
 
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextFont(42)
-    tex.SetTextSize(0.028)
+    tex = style.latex(0.028)
     tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.86, label)
     tex.SetTextSize(0.024)
     tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.82,
                   "dashed: median")
     keep.append(tex)
 
-    keep.append(cms_label(c, year, scale=CMS_SCALE))
-    save(c, f"{plotdir}/dist{suffix}_{year}", save_pdf)
+    keep.append(cms_label(c, year))
+    style.save(c, f"{plotdir}/dist{suffix}_{year}", save_pdf)
 
 
 def check_slices(slices, lo=None, hi=None):
@@ -634,17 +489,8 @@ def check_slices(slices, lo=None, hi=None):
 
 
 def slice_distributions(entry, slices=None):
-    """sigma_m/m distribution in each mass slice.
-
-    Taken as y-projections of the 2D histogram that is already booked, so
-    the slices cost nothing extra -- no second pass over the files.
-
-    Area-normalised, so every curve integrates to one. With 5 GeV slices
-    across the peak the populations still differ by a few times, and the
-    question here is whether the SHAPE of the resolution distribution
-    moves across the peak -- not how many events each slice holds. The
-    per-slice yields are in the legend so that is still visible.
-    """
+    """sigma_m/m distribution in each mass slice: y-projections of the 2D
+    histogram, raw yields (plot_mass_slices normalises copies)."""
     slices = MASS_SLICES if slices is None else slices
     h2 = entry["h2"]
     xax = h2.GetXaxis()
@@ -663,10 +509,6 @@ def slice_distributions(entry, slices=None):
             continue
         qs = array("d", [0.0, 0.0, 0.0])
         h.GetQuantiles(3, qs, probs)
-        # LEFT UNNORMALISED, on purpose: the slice populations are part of
-        # what the plot shows. It was previously scaled by 1/n/binwidth,
-        # i.e. to a probability DENSITY -- which made the y values ~200 and
-        # the "fraction of events" label wrong twice over.
         out.append({"lo": lo, "hi": hi, "h": h, "n": n,
                     "q16": qs[0], "median": qs[1], "q84": qs[2]})
     return out
@@ -679,8 +521,7 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
     if len(sl) < 2:
         return
 
-    # clone before scaling: the stored histograms are shared with the
-    # table and the JSON, which report raw yields
+    # clone before scaling: the table and JSON report raw yields
     drawn = []
     for sd in sl:
         h = sd["h"].Clone(f"{sd['h'].GetName()}_norm")
@@ -691,22 +532,19 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
         drawn.append((sd, h, n))
 
     esfx = f"_{entry['eta']}" if entry.get("eta") else ""
-    c = make_canvas(f"cslice_{entry['sig']}_{entry['variant']}{esfx}")
+    c = style.canvas(f"cslice_{entry['sig']}_{entry['variant']}{esfx}",
+                     ticks=True)
     keep = []
 
     ymax = max(h.GetMaximum() for _, h, _ in drawn)
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.46,
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.46,
                        1 - style.PAD_TOP_MARGIN - 0.06 - 0.05 * len(sl),
                        1 - style.PAD_RIGHT_MARGIN - 0.02,
-                       1 - style.PAD_TOP_MARGIN - 0.06)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.027)
+                       1 - style.PAD_TOP_MARGIN - 0.06, 0.027)
 
     for i, (sd, h, n_sd) in enumerate(drawn):
         h.SetStats(0)
-        h.SetLineColor(color(i))
+        h.SetLineColor(style.color(i))
         h.SetLineWidth(3)
         h.SetTitle(f";{xtit};fraction of events")
         style_axes(h)
@@ -715,7 +553,7 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
         keep.append(h)
 
         ln = ROOT.TLine(sd["median"], 0.0, sd["median"], 1.05 * ymax)
-        ln.SetLineColor(color(i))
+        ln.SetLineColor(style.color(i))
         ln.SetLineStyle(ROOT.kDashed)
         ln.SetLineWidth(2)
         ln.Draw("SAME")
@@ -727,10 +565,7 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
     leg.Draw()
     keep.append(leg)
 
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextFont(42)
-    tex.SetTextSize(0.028)
+    tex = style.latex(0.028)
     dy = 0.042
     lines = [f"{entry['sig']}, {label.split(',')[0].strip()}",
              entry["desc"]]
@@ -741,28 +576,19 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
         tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.86 - i * dy, ln_)
     keep.append(tex)
 
-    keep.append(cms_label(c, year, scale=CMS_SCALE))
-    save(c, f"{plotdir}/{entry['sig']}_slices_{entry['variant']}"
-            f"{esfx}_{year}", save_pdf)
+    keep.append(cms_label(c, year))
+    style.save(c, f"{plotdir}/{entry['sig']}_slices_{entry['variant']}"
+                  f"{esfx}_{year}", save_pdf)
 
 
 def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
                   normalise=False):
-    """sigma_m/m for BB, BE and EE overlaid, integrated over the mass window.
+    """sigma_m/m for BB, BE and EE overlaid, over the mass window.
 
-    The eta topology is the split worth looking at. Unlike a mass split it
-    is NOT correlated with the resolution through the reconstruction: a
-    forward muon is measured worse because of where it is in the detector,
-    not because it happened to fluctuate. So a difference between these
-    curves is a statement about the detector rather than a selection
-    effect.
-
-    RAW weighted counts by default. The three categories partition the
-    sample, so the counts carry real information: a category with poor
-    resolution but 5% of the events is a different situation from one
-    with 30%, and area-normalising hides that. The trade is that BB
-    dominates, so the EE shape is compressed -- use --eta-norm when the
-    shapes are the question.
+    Unlike a mass split, the eta topology is not correlated with the
+    resolution through the reconstruction, so a difference here is the
+    detector's. Raw weighted counts (the categories partition the sample),
+    or unit area with normalise (--eta-norm).
     """
     shorts = [b["short"] for b in eta_bins()]
     for vkey in sorted({e["variant"] for e in entries}):
@@ -779,9 +605,7 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
                          and not e.get("eta")
                          and e["h1"].Integral() > 0), None)
 
-            # clone before scaling: plot_1d scales e["h1"] IN PLACE, so
-            # touching the originals here would double-scale whichever
-            # function ran second
+            # clone before scaling
             curves = []
             for i, (sh, e) in enumerate(rows):
                 h = e["h1"].Clone(f"etad_{sig}_{vkey}_{sh}")
@@ -789,7 +613,7 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
                 yield_ = h.Integral()
                 if normalise and yield_ > 0:
                     h.Scale(1.0 / yield_)
-                curves.append((sh, h, yield_, e["median"], color(i)))
+                curves.append((sh, h, yield_, e["median"], style.color(i)))
             if incl is not None:
                 h = incl["h1"].Clone(f"etad_{sig}_{vkey}_incl")
                 h.SetDirectory(0)
@@ -800,17 +624,13 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
                                ROOT.kBlack))
 
             ymax = max(h.GetMaximum() for _, h, _, _, _ in curves)
-            c = make_canvas(f"cetad_{sig}_{vkey}")
+            c = style.canvas(f"cetad_{sig}_{vkey}", ticks=True)
             keep = []
-            leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.44,
+            leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.44,
                                1 - style.PAD_TOP_MARGIN - 0.06
                                - 0.048 * len(curves),
                                1 - style.PAD_RIGHT_MARGIN - 0.02,
-                               1 - style.PAD_TOP_MARGIN - 0.06)
-            leg.SetBorderSize(0)
-            leg.SetFillStyle(0)
-            leg.SetTextFont(42)
-            leg.SetTextSize(0.026)
+                               1 - style.PAD_TOP_MARGIN - 0.06, 0.026)
 
             for j, (sh, h, yield_, med, col) in enumerate(curves):
                 h.SetStats(0)
@@ -830,10 +650,7 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
             leg.Draw()
             keep.append(leg)
 
-            tex = ROOT.TLatex()
-            tex.SetNDC()
-            tex.SetTextFont(42)
-            tex.SetTextSize(0.028)
+            tex = style.latex(0.028)
             lines = [f"{sig}, {label.split(',')[0].strip()}",
                      rows[0][1]["desc"]]
             for k, ln_ in enumerate(lines):
@@ -841,22 +658,13 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
                               0.86 - k * 0.042, ln_)
             keep.append(tex)
 
-            keep.append(cms_label(c, year, scale=CMS_SCALE)[0])
-            save(c, f"{plotdir}/{sig}_etadist_{vkey}_{year}", save_pdf)
+            keep.append(cms_label(c, year))
+            style.save(c, f"{plotdir}/{sig}_etadist_{vkey}_{year}", save_pdf)
 
 
 def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
-    """Median resolution versus mass, one curve per |eta| topology.
-
-    The point of the split: BB, BE and EE have genuinely different
-    resolutions, and this shows how much, and whether the MASS dependence
-    differs between them. fitEtaBins fits a single sigma in each of these
-    categories -- this is the per-event error behind those numbers, so the
-    two should tell the same story.
-
-    One canvas per variant, since pre- and post-FSR are different
-    measurements rather than two series to overlay.
-    """
+    """Median resolution versus mass, one curve per |eta| topology (the
+    per-event error behind fitEtaBins' sigmas), one canvas per variant."""
     shorts = [b["short"] for b in eta_bins()]
     for vkey in sorted({e["variant"] for e in entries}):
         rows = [(sh, next((e for e in entries
@@ -880,19 +688,15 @@ def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
         frame.SetMaximum(hi + 0.40 * span)
         style_axes(frame)
 
-        c = make_canvas(f"c_eta_{vkey}")
+        c = style.canvas(f"c_eta_{vkey}", ticks=True)
         frame.Draw()
         keep = [frame]
 
-        leg = ROOT.TLegend(style.PAD_LEFT_MARGIN + 0.04,
+        leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
                            1 - style.PAD_TOP_MARGIN - 0.04
                            - 0.048 * (len(rows) + (1 if incl else 0)),
                            style.PAD_LEFT_MARGIN + 0.44,
-                           1 - style.PAD_TOP_MARGIN - 0.04)
-        leg.SetBorderSize(0)
-        leg.SetFillStyle(0)
-        leg.SetTextFont(42)
-        leg.SetTextSize(0.027)
+                           1 - style.PAD_TOP_MARGIN - 0.04, 0.027)
 
         if incl:
             xs, _, mids, _, _ = incl["prof"]
@@ -905,7 +709,7 @@ def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
 
         for i, (sh, e) in enumerate(rows):
             xs, los, mids, his, _ = e["prof"]
-            col = color(i)
+            col = style.color(i)
             band = band_graph(xs, los, his, col)
             band.Draw("F SAME")
             g = median_graph(xs, mids, col)
@@ -917,10 +721,7 @@ def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
         leg.Draw()
         keep.append(leg)
 
-        tex = ROOT.TLatex()
-        tex.SetNDC()
-        tex.SetTextFont(42)
-        tex.SetTextSize(0.026)
+        tex = style.latex(0.026)
         tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.42,
                       style.PAD_BOTTOM_MARGIN + 0.05,
                       "line: median   band: 16-84%")
@@ -928,21 +729,13 @@ def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
                       style.PAD_BOTTOM_MARGIN + 0.02, f"{label}, {vkey}")
         keep.append(tex)
 
-        keep.append(cms_label(c, year, scale=CMS_SCALE))
-        save(c, f"{plotdir}/eta_compare_{vkey}_{year}", save_pdf)
+        keep.append(cms_label(c, year))
+        style.save(c, f"{plotdir}/eta_compare_{vkey}_{year}", save_pdf)
 
 
 def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
-    """Pre- versus post-FSR median resolution, one colour per sample.
-
-    Dashed is before FSR recovery, solid after. This is the plot the two
-    variants exist for: FSR recovery adds the radiated photon back into the
-    mass, so it should pull the low-mass tail back under the peak and
-    IMPROVE the resolution. If the solid curve does not sit below the
-    dashed one, the recovery is not doing what it should.
-
-    Only the medians are drawn -- overlaying four bands would be unreadable.
-    """
+    """Pre- (dashed) versus post-FSR (solid) median resolution, one colour
+    per sample, medians only. FSR recovery should put solid below dashed."""
     samples = []
     for e in entries:
         if e["sig"] not in samples:
@@ -972,25 +765,21 @@ def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
     frame.SetMaximum(hi + 0.40 * span)
     style_axes(frame)
 
-    c = make_canvas("cfsr")
+    c = style.canvas("cfsr", ticks=True)
     frame.Draw()
     keep = [frame]
 
-    leg = ROOT.TLegend(style.PAD_LEFT_MARGIN + 0.04,
+    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
                        1 - style.PAD_TOP_MARGIN - 0.04 - 0.048 * (2 * len(pairs)),
                        style.PAD_LEFT_MARGIN + 0.46,
-                       1 - style.PAD_TOP_MARGIN - 0.04)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.026)
+                       1 - style.PAD_TOP_MARGIN - 0.04, 0.026)
 
     for i, (sig, pre, post) in enumerate(pairs):
-        col = color(i)
-        for e, style in ((pre, ROOT.kDashed), (post, ROOT.kSolid)):
+        col = style.color(i)
+        for e, lstyle in ((pre, ROOT.kDashed), (post, ROOT.kSolid)):
             xs, _, mids, _, _ = e["prof"]
             g = median_graph(xs, mids, col)
-            g.SetLineStyle(style)
+            g.SetLineStyle(lstyle)
             g.SetMarkerSize(0)
             g.Draw("L SAME")
             keep.append(g)
@@ -1000,10 +789,7 @@ def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
     leg.Draw()
     keep.append(leg)
 
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextFont(42)
-    tex.SetTextSize(0.026)
+    tex = style.latex(0.026)
     tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.44,
                   style.PAD_BOTTOM_MARGIN + 0.05,
                   "dashed: before FSR   solid: after FSR")
@@ -1011,8 +797,8 @@ def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
                   style.PAD_BOTTOM_MARGIN + 0.02, label)
     keep.append(tex)
 
-    keep.append(cms_label(c, year, scale=CMS_SCALE))
-    save(c, f"{plotdir}/fsr_compare_{year}", save_pdf)
+    keep.append(cms_label(c, year))
+    style.save(c, f"{plotdir}/fsr_compare_{year}", save_pdf)
 
 
 # ---------------------------------------------------------------------------
@@ -1221,17 +1007,13 @@ def main():
         if e.get("slices"):
             plot_mass_slices(e, outdir, year, label, ytit, args.pdf,
                              slices)
-    # The sample/variant overlays compare SAMPLES, so they use the
-    # inclusive category only; the eta split gets its own plot below.
+    # the sample overlays use the inclusive category only
     incl_entries = [e for e in entries if not e.get("eta")]
     n_samples = len({e["sig"] for e in incl_entries})
     for vkey, _, _, _ in variants:
         sub = [e for e in incl_entries if e["variant"] == vkey]
         sfx = f"_{vkey}" if len(variants) > 1 else ""
-        # The standalone profile only adds something when several samples
-        # share the axes: with one sample its median and band are already
-        # drawn on that sample's 2D map, and the pre/post comparison is
-        # covered by fsr_compare.
+        # with one sample the 2D map already shows the profile
         if n_samples > 1 or args.force_profile:
             plot_profile(sub, outdir, year, f"{label}, {vkey}", ytit,
                          args.pdf, sfx)
@@ -1275,8 +1057,7 @@ def main():
         "mass_window": [XLOW, XHIGH],
         "quantiles": [Q_LO, Q_MID, Q_HI]}, "samples": dump}
     jf = os.path.join(outdir, f"massResVsMass_{year}.json")
-    with open(jf, "w") as fh:
-        json.dump(out, fh, indent=2, sort_keys=True)
+    config.write_json(jf, out)
     print(f"\nwrote {jf}")
     print(f"plots {outdir}")
 

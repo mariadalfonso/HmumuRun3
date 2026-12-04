@@ -42,7 +42,6 @@ Usage, from parametricfit/ (conda, ROOT >= 6.28):
 """
 
 import argparse
-import json
 import os
 import random
 from datetime import datetime, timezone
@@ -53,8 +52,6 @@ import ROOT
 import mcCoreFit
 from fitlib import config, fewz, style
 from fitlib.bwz import BERN_INIT, BERN_RANGE, BERN_STEP, bernstein
-
-ROOT.gROOT.SetBatch(True)
 
 DEFAULT_CSV_DIR = os.path.dirname(fewz.FEWZ_FILE)     # fitlib/
 CSV_FILES = {"fewz_new": "fewz_smooth.csv", "dyturbo": "dyturbo_smooth.csv"}
@@ -144,37 +141,8 @@ def shape_hist(sp, name, nbins, total):
     return h
 
 
-def header(pad, lumi_year):
-    """CMS label; for the theory-only plot no luminosity."""
-    if lumi_year:
-        style.cms_label(pad, lumi_year, full_year=True)
-        return
-    t, l, r = pad.GetTopMargin(), pad.GetLeftMargin(), pad.GetRightMargin()
-    y = 1 - t + 0.2 * t
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(61)
-    lat.SetTextSize(style.CMS_TEXT_SIZE_FRAC * t)
-    lat.DrawLatex(l, y, style.CMS_TEXT)
-    lat.SetTextFont(52)
-    lat.SetTextSize(style.EXTRA_OVER_CMS_TEXT_SIZE
-                    * style.CMS_TEXT_SIZE_FRAC * t)
-    lat.DrawLatex(l + 0.10, y, style.CMS_EXTRA_TEXT)
-    lat.SetTextFont(42)
-    lat.SetTextAlign(31)
-    lat.SetTextSize(style.LUMI_TEXT_SIZE_FRAC * t)
-    lat.DrawLatex(1 - r, y, "(%.1f TeV)" % style.SQRT_S_TEV)
-
-
 def annotate(lines, size=style.ANN_TEXT_SIZE):
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(42)
-    lat.SetTextSize(size)
-    dy = style.LINE_SPACING * size
-    for i, line in enumerate(lines):
-        lat.DrawLatex(style.PAD_LEFT_MARGIN + 0.05, 0.85 - i * dy, line)
-    return lat
+    return style.text_lines(lines, style.PAD_LEFT_MARGIN + 0.05, 0.85, size)
 
 
 def ratio_guides(lo, hi, values=(1.0,)):
@@ -216,11 +184,8 @@ def plot_shapes(splines, outbase, pdf_too):
     keep = []
     pad1.cd()
     mg = ROOT.TMultiGraph()
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.60, 0.42,
-                       1 - style.PAD_RIGHT_MARGIN - 0.02, 0.70)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.030)
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.60, 0.42,
+                       1 - style.PAD_RIGHT_MARGIN - 0.02, 0.70, 0.030)
     for k in splines:
         g = ROOT.TGraph(len(m), m, np.ascontiguousarray(dens[k]))
         g.SetLineColor(colour(k))
@@ -242,7 +207,7 @@ def plot_shapes(splines, outbase, pdf_too):
     style._style_ratio_axis(mg.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
     mg.GetYaxis().SetTitleOffset(1.45)
     leg.Draw()
-    header(pad1, None)
+    style.cms_label(pad1, None, warn=False)       # theory only: no lumi
     lat = annotate(["Drell-Yan m_{#mu#mu} shape",
                     f"normalised in {config.XLOW:g}-{config.XHIGH:g} GeV",
                     f"ratio to {label(REFERENCE)}"])
@@ -266,10 +231,7 @@ def plot_shapes(splines, outbase, pdf_too):
     style._style_ratio_axis(mg2.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
     guides = ratio_guides(config.XLOW, config.XHIGH, (0.9, 1.1))
 
-    os.makedirs(os.path.dirname(outbase) or ".", exist_ok=True)
-    c.SaveAs(outbase + ".png")
-    if pdf_too:
-        c.SaveAs(outbase + ".pdf")
+    style.save(c, outbase, pdf_too)
     del keep, guides, lat
 
 
@@ -302,7 +264,8 @@ def make_pdfs(x, key, sp, order, tag):
 
 
 def fit_to_mc(pdf, pars, data, tries, rng):
-    """Fit, retrying from random starts until status 0 (as mcCoreFit)."""
+    """Fit, retrying from random starts until status 0 (mcCoreFit.fit_core's
+    loop, for a given pdf and without its cov_qual / edm)."""
     opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Save(True),
             ROOT.RooFit.SumW2Error(True), ROOT.RooFit.PrintLevel(-1),
             ROOT.RooFit.PrintEvalErrors(-1)]
@@ -355,20 +318,9 @@ def frame_axes(fr):
 
 def mc_legend(nrows):
     top = 0.88
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.52,
-                       top - 0.055 * nrows,
-                       1 - style.PAD_RIGHT_MARGIN - 0.03, top)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.027)
-    return leg
-
-
-def save(c, outbase, pdf_too):
-    os.makedirs(os.path.dirname(outbase) or ".", exist_ok=True)
-    c.SaveAs(outbase + ".png")
-    if pdf_too:
-        c.SaveAs(outbase + ".pdf")
+    return style.legend(1 - style.PAD_RIGHT_MARGIN - 0.52,
+                        top - 0.055 * nrows,
+                        1 - style.PAD_RIGHT_MARGIN - 0.03, top, 0.027)
 
 
 def plot_raw(x, h, splines, raw_gof, cat_label, what, year, outbase,
@@ -430,7 +382,7 @@ def plot_raw(x, h, splines, raw_gof, cat_label, what, year, outbase,
     guides = ratio_guides(config.XLOW, config.XHIGH)
     for r in ratios:
         r.Draw("hist same")
-    save(c, outbase, pdf_too)
+    style.save(c, outbase, pdf_too)
     del lat, guides
 
 
@@ -486,7 +438,7 @@ def plot_fitted(x, data, h, fits, order, cat_label, what, year, outbase,
     style._style_ratio_axis(fr2.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
     fr2.Draw()
     guides = ratio_guides(config.XLOW, config.XHIGH, (0.0,))
-    save(c, outbase, pdf_too)
+    style.save(c, outbase, pdf_too)
     del lat, guides
 
 
@@ -554,8 +506,7 @@ def run_bin(args, binMVA, splines, rng):
                               for k, f in fits.items()},
     }
     jf = os.path.join(args.plotdir, f"DYcore_{tag}.json")
-    with open(jf, "w") as fh:
-        json.dump(rec, fh, indent=2, sort_keys=True)
+    config.write_json(jf, rec)
     print(f"wrote {jf}")
 
 
@@ -587,7 +538,6 @@ def main():
     args = ap.parse_args()
     args.dy_only = not args.all_bkg_mc
 
-    ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
     fewz.quiet_bin_integrator()
     style.setup_style()
     splines = load_predictions(args.csv_dir)

@@ -1,37 +1,28 @@
 """
 makeWorkspaces.py -- build the Combine input workspaces from the fit JSONs.
 
-Step two of two. The fits run in conda (ROOT >= 6.28): sigFit.py and
-bkgFit.py write every fitted number to JSON, and bkgFit.py also writes the
-data as a plain TH1D. This script runs inside the Combine container, rebuilds
-the PDFs from those numbers with the classes the container has, and writes
-the workspaces bwsHrare.py reads, with tag = "<cat>_<bin>_<year>":
+Runs inside the Combine container: rebuilds the PDFs from the numbers
+sigFit.py and bkgFit.py wrote (and the data from bkgFit.py's TH1D) with
+the container's classes, and writes what bwsHrare.py reads, with
+tag = "<cat>_<bin>_<year>":
 
     Signal_<tag>_workspace.root   crystal_ball_<tag>_<mode>  (+ _norm)
     Bkg_<tag>_workspace.root      multipdf_<tag>_bkg, pdfindex_<tag>,
                                   multipdf_<tag>_bkg_norm, datahist_<tag>
 
-With --members families the multipdf holds every family's F-test pick
-(bkgFit.py's family_choice, each passing the goodness of fit) and goes to
-Bkg_<tag>_families_workspace.root instead. That is the input of
-biasStudy.py --mode single (the Run 2 note's truth x fit matrix).
---order and --lowest: see buildWorkspace.py (--order, --fixed-bern-order,
---lowest-order), which passes them to this script for each bin.
+--members families: every family's F-test pick (bkgFit.py's
+family_choice), in Bkg_<tag>_families_workspace.root, for biasStudy.py
+--mode single; --order (passed per bin by buildWorkspace.py) replaces a
+family's pick by that order. --members core: the core-PDF of corePdfFit.py
+(Bkg_<tag>_core_params.json), its core parameters and index
+pdfindex_<cat>_core_<year> named for the category so the bins share them,
+in Bkg_<tag>_core_workspace.root.
 
-With --members core the multipdf is the core-PDF of corePdfFit.py
-(Bkg_<tag>_core_params.json): core x this bin's SMF per core, the core
-parameters and the index pdfindex_<cat>_core_<year> named for the
-category, so the bins of the combined card share them. Written to
-Bkg_<tag>_core_workspace.root.
-
-Why the split: the container's ROOT (6.22) has no RooCrystalBall, and RooFit
-objects written by a newer ROOT are not guaranteed to read back in it; and
-before 6.28, Range("sbLow,sbHigh") normalises each sideband separately,
-which breaks the blinded background fit. Numbers and a TH1D cross between
-versions safely, and nothing is refitted here.
-
-The signal Signal_<tag>_workspace.root written by sigFit.py in conda is
-OVERWRITTEN with the container-readable version.
+Why the split: the container's ROOT (6.22) has no RooCrystalBall and may
+not read RooFit objects of a newer ROOT, and before 6.28
+Range("sbLow,sbHigh") normalises each sideband separately. Numbers and a
+TH1D cross versions safely; nothing is refitted here. sigFit.py's
+Signal_<tag>_workspace.root is OVERWRITTEN with the container-readable one.
 
 Usage (inside the Combine container, from parametricfit/)
 -----
@@ -43,7 +34,6 @@ buildWorkspace.py runs it for every bin; call it directly only to debug.
 """
 
 import argparse
-import json
 import os
 
 import ROOT
@@ -56,22 +46,11 @@ ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
 
 
 def read_json(path):
-    if not os.path.isfile(path):
-        raise SystemExit(f"missing {path}; run the conda fit step first")
-    with open(path) as fh:
-        return json.load(fh)
+    return config.read_json(path, missing="run the conda fit step first")
 
 
 # file-name suffix of each --members choice
 MEMBERS_SUFFIX = {"envelope": "", "families": "_families", "core": "_core"}
-
-
-def observable(category, window):
-    """The mass observable, named as sigFit.py, bkgFit.py and bwsHrare.py
-    expect."""
-    x = ROOT.RooRealVar(f"mh{category}", "m_{#mu#mu}", *window)
-    x.setRange("full", *window)
-    return x
 
 
 def pin(var, value, const=True):
@@ -91,7 +70,7 @@ def build_signal(category, tag, sigjson, wsfile):
     """One frozen DSCB per production mode, with the shape nuisances left
     floating for Combine -- the same content sigFit.py writes."""
     rec = read_json(sigjson)
-    x = observable(category, rec["provenance"]["fit_range"])
+    x = pdefs.observable(category, rec["provenance"]["fit_range"])
     w = ROOT.RooWorkspace("w", "workspace")
     keep = []
     for mode, r in sorted(rec["fits"].items()):
@@ -127,38 +106,24 @@ def build_signal(category, tag, sigjson, wsfile):
 
 def passes_gof(rec, name):
     """True if candidate `name` of a bkgFit.py JSON converged and passes
-    its goodness of fit (JSONs without a p-value or threshold pass)."""
+    its goodness of fit."""
     c = rec["candidates"].get(name)
-    gof = rec["provenance"].get("gof_threshold", 0.0)
-    return c is not None and c.get("pvalue", 1.0) > gof
+    return c is not None and c["pvalue"] > rec["provenance"]["gof_threshold"]
 
 
-def bkg_members(rec, members, orders=None, source="", lowest=False):
+def bkg_members(rec, members, orders=None, source=""):
     """The multipdf members, in pdfindex order. "envelope": bkgFit.py's
-    envelope, best first (one function after bkgFit.py --single). "families": one member per family, the envelope's
-    first (in its order), then any other family's F-test pick (JSONs from
-    before bkgFit.py applied the goodness of fit in the F-test), lowest
-    penalised NLL first. orders {family: N} replaces a family's pick by its
-    order-N member; one that fails the goodness of fit in this bin (or did
-    not converge) drops its family here, and a family with no pick here is
-    skipped, both with a warning. lowest: each family's lowest order
-    that converged and passes the goodness of fit, instead of its pick."""
-    pdefs.check_member_names(rec["candidates"], source)
+    envelope, best first (one function after bkgFit.py --single).
+    "families": every family's pick, best first (family_picks). orders
+    {family: N} replaces a family's pick by its order-N member; one that
+    fails the goodness of fit in this bin (or did not converge) drops its
+    family, as does a family with no pick here, both with a warning."""
     if members == "envelope":
         return list(rec["envelope"])
-    # every family's pick, best first: the envelope, or what it would be
-    # without bkgFit.py --single (whose envelope is its one function)
-    env = list(rec.get("family_picks", rec["envelope"]))
+    env = list(rec["family_picks"])
     cand = rec["candidates"]
-    gof = rec["provenance"].get("gof_threshold", 0.0)
+    gof = rec["provenance"]["gof_threshold"]
     choice = dict(rec["family_choice"])
-    if lowest:
-        for fam, pick in choice.items():
-            ok = [m for m in pdefs.BKG_FAMILIES[fam] if passes_gof(rec, m)]
-            low = min(ok, key=pdefs.member_order)   # the pick is in ok
-            print(f"  lowest   : {fam:<12} {low:<10} (F-test pick {pick}, "
-                  f"GOF p={cand[low].get('pvalue', float('nan')):.4f})")
-            choice[fam] = low
     for fam, n in (orders or {}).items():
         if fam not in choice:
             print(f"  !! --order {fam}={n}: no F-test pick in "
@@ -175,25 +140,19 @@ def bkg_members(rec, members, orders=None, source="", lowest=False):
             continue
         choice[fam] = nm
     fam_of = pdefs.FAMILY_OF
-    env = [choice[fam_of[n]] if fam_of.get(n) in choice else n
-           for n in env if fam_of.get(n) in choice or n not in fam_of]
-    rest = sorted({nm for nm in choice.values() if nm not in env},
-                  key=lambda n: cand[n].get("nll_pen", cand[n]["nll"]))
-    return env + rest
+    return [choice[fam_of[n]] for n in env if fam_of[n] in choice]
 
 
 def build_bkg(category, tag, bkgjson, wsdir, wsfile, members="envelope",
-              orders=None, lowest=False):
+              orders=None):
     """The RooMultiPdf, each member at its sideband-fit values with its
     parameters floating, plus the floating norm and the data."""
     rec = read_json(bkgjson)
     prov = rec["provenance"]
-    x = observable(category, prov["window"])
-    names = bkg_members(rec, members, orders, bkgjson, lowest)
-    pdefs.check_bern_coefficients(prov, names, bkgjson)
-    pdefs.check_landau_width(prov, names, bkgjson)
+    x = pdefs.observable(category, prov["window"])
+    names = bkg_members(rec, members, orders, bkgjson)
 
-    mc_core = (rec.get("mc_core") or {}).get("cores")   # mc* members
+    mc_core = (rec["mc_core"] or {}).get("cores")   # mc* members
     keep, store = [], ROOT.RooArgList()
     for nm in names:
         pdf, k = pdefs.create_bkg_pdf(x, tag, nm, mc_core)
@@ -214,11 +173,8 @@ def build_core_bkg(category, tag, corejson, wsdir, wsfile):
     text2workspace merges them across the bins of the combined card."""
     rec = read_json(corejson)
     prov = rec["provenance"]
-    x = observable(category, prov["window"])
+    x = pdefs.observable(category, prov["window"])
     year = prov["year"]
-    pdefs.check_member_names(rec["members"], corejson)
-    pdefs.check_bern_coefficients(prov, rec["members"], corejson)
-    pdefs.check_landau_width(prov, rec["members"], corejson)
     keep, store = [], ROOT.RooArgList()
     for core in rec["members"]:
         core_pdf, ck = corePdf.create_core(x, category, year, core)
@@ -244,6 +200,19 @@ def pin_all(pars, fitted, source, what):
         pin(p, fitted[p.GetName()]["value"], const=False)
 
 
+def read_data_hist(path, tag):
+    """The TH1D data_<tag> bkgFit.py wrote to `path`, detached."""
+    fin = ROOT.TFile.Open(path)
+    if not fin or fin.IsZombie():
+        raise SystemExit(f"cannot open {path}")
+    h = fin.Get(f"data_{tag}")
+    if not h:
+        raise SystemExit(f"{path} has no data_{tag}")
+    h.SetDirectory(0)
+    fin.Close()
+    return h
+
+
 def write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names, note):
     """multipdf_<tag>_bkg over `store`, its floating norm and the data."""
     prov = rec["provenance"]
@@ -257,15 +226,7 @@ def write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names, note):
                           lo * norm_val, hi * norm_val)
     nrm.setConstant(False)              # Combine profiles it
 
-    datafile = os.path.join(wsdir, prov["data_file"])
-    fin = ROOT.TFile.Open(datafile)
-    if not fin or fin.IsZombie():
-        raise SystemExit(f"cannot open {datafile}")
-    h = fin.Get(f"data_{tag}")
-    if not h:
-        raise SystemExit(f"{datafile} has no data_{tag}")
-    h.SetDirectory(0)
-    fin.Close()
+    h = read_data_hist(os.path.join(wsdir, prov["data_file"]), tag)
     data = ROOT.RooDataHist(f"datahist_{tag}", "data", ROOT.RooArgList(x), h)
 
     w = ROOT.RooWorkspace("w", "w")
@@ -320,10 +281,6 @@ def main():
                     help="with --members families: this order of the "
                          "family instead of its F-test pick, e.g. "
                          "fewzbern=3")
-    ap.add_argument("--lowest", action="store_true",
-                    help="with --members families: each family's lowest "
-                         "order passing the goodness of fit, instead of "
-                         "its F-test pick")
     args = ap.parse_args()
     args.wsdir = args.wsdir or config.default_wsdir(args.year)
     try:
@@ -332,8 +289,6 @@ def main():
         ap.error(str(exc))
     if orders and args.members != "families":
         ap.error("--order needs --members families")
-    if args.lowest and (args.members != "families" or orders):
-        ap.error("--lowest needs --members families, and no --order")
 
     # before writing anything: the workspaces must be built with Combine's classes
     if not pdefs.load_combine(quiet=True):
@@ -359,7 +314,7 @@ def main():
             build_core_bkg(args.category, tag, bkgjson, args.wsdir, wsfile)
         else:
             build_bkg(args.category, tag, bkgjson, args.wsdir, wsfile,
-                      args.members, orders, args.lowest)
+                      args.members, orders)
 
 
 if __name__ == "__main__":

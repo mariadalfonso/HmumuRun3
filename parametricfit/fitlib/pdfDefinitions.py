@@ -1,44 +1,36 @@
-# pdfDefinitions.py
+"""
+pdfDefinitions.py -- the signal DSCB and every background candidate, the
+families and their labels. The bern / exp / pow families are built here,
+the others in dyCore, bwz, fewz, agnostic and mcCore.
+"""
 import ROOT
 from ROOT import RooRealVar, RooBernstein
 from ROOT import RooExponential, RooAddPdf, RooGenericPdf, RooArgList, RooFormulaVar
 
-from . import agnostic, bwz, dyCore, fewz, mcCore
+from . import agnostic, bwz, config, dyCore, fewz, mcCore
+
 
 class PDFDefinitions:
     """Centralized PDF definitions for background fits"""
-    
+
     @staticmethod
     def create_bkg_pdfs(x, tag, mc_core=None):
-        """
-        Create all background PDFs - KEEP ALL OBJECTS IN MEMORY!
+        """Every background candidate in x, with its own parameters.
 
         mc_core: the frozen MC cores ({model: {param: value}}, from
         mcCoreFit.py); without it the mcexp/mcpow/mcdy families are absent.
-        
-        Returns dict with:
-            - 'pdfs': final PDF objects to use
-            - 'params': all RooRealVar parameters
-            - 'components': intermediate PDF components
-            - 'formulas': all RooFormulaVar objects
+
+        Returns {'pdfs', 'params', 'components', 'formulas'}: hold on to all
+        of it, or PyROOT deletes the objects the pdfs point to.
         """
-        
-        params = {}
-        pdfs = {}
-        components = {}  # Store intermediate PDFs!
-        formulas = {}    # Store formula variables!
-        
-        # ===== BERNSTEIN PDFs =====
-        # c0 = 1 fixes the normalisation (only the ratios to it are
-        # fitted); c1..c5 are the SQUARES of the parameters bern_c<k>, so
-        # the polynomial is never negative (bwz.BERN_RANGE)
+        params, pdfs, components, formulas = {}, {}, {}, {}
+
+        # ===== BERNSTEIN: c0 = 1, c_k = bern_c<k>^2 >= 0 (bwz.BERN_RANGE) ==
         params['bern_c0'] = RooRealVar(f'bern_c0_{tag}', 'bern_c0', 1.)
         coefs = [params['bern_c0']]
         for k in range(1, 6):
-            params[f'bern_c{k}'] = p = RooRealVar(
-                f'bern_c{k}_{tag}', f'bern_c{k}', bwz.BERN_INIT,
-                *bwz.BERN_RANGE)
-            p.setError(bwz.BERN_STEP)       # Minuit's first step
+            p = bwz.add_var(params, tag, f'bern_c{k}', bwz.BERN_INIT,
+                            bwz.BERN_RANGE, bwz.BERN_STEP)
             formulas[f'bern_sq{k}'] = RooFormulaVar(
                 f'bern_sq{k}_{tag}', f'bern_c{k}^2', '@0*@0', RooArgList(p))
             coefs.append(formulas[f'bern_sq{k}'])
@@ -49,98 +41,77 @@ class PDFDefinitions:
             pdfs[f'bern{o}'] = RooBernstein(f'bern{o}_{tag}', f'bern{o}', x,
                                             args)
 
-        # ===== EXPONENTIAL PDFs =====
-        params['exp_p1'] = RooRealVar(f'exp_p1{tag}', 'exp_p1', -0.0207, -10., 10.)
-        params['exp_p2'] = RooRealVar(f'exp_p2{tag}', 'exp_p2', -1e-2, -10, 10)
-        params['exp_p3'] = RooRealVar(f'exp_p3{tag}', 'exp_p3', -1e-3, -10, 10)
-        params['exp_c1'] = RooRealVar(f'exp_c1{tag}', 'exp_c1', 0.5, 0., 1.)
-        params['exp_c2'] = RooRealVar(f'exp_c2{tag}', 'exp_c2', 0.5, 0., 1.)
+        # ===== SUMS OF 1-3 EXPONENTIALS / POWER LAWS =====
+        # the object names (underscores or not) are those of the existing
+        # workspaces; keep them
+        def var(key, name, *val):
+            params[key] = RooRealVar(f'{name}{tag}', name, *val)
 
-        formulas['exp_frac1'] = RooFormulaVar(f"exp_frac1{tag}", "@0",
-                                              RooArgList(params['exp_c1']))
-        formulas['exp_frac2'] = RooFormulaVar(f"exp_frac2{tag}", "(1-@0)*@1",
-                                              RooArgList(params['exp_c1'], params['exp_c2']))
+        def fractions(kind, c1, c2):
+            formulas[f'{kind}_frac1'] = RooFormulaVar(
+                f"{kind}_frac1{tag}", "@0", RooArgList(c1))
+            formulas[f'{kind}_frac2'] = RooFormulaVar(
+                f"{kind}_frac2{tag}", "(1-@0)*@1", RooArgList(c1, c2))
 
-        # Store intermediate exponential PDFs
-        components['pdf_exp1'] = RooExponential(f'exp1_{tag}', 'exp1', x, params['exp_p1'])
-        components['pdf_single_exp2'] = RooExponential(f'single_exp2{tag}', 'single_exp2', x, params['exp_p2'])
-        components['pdf_single_exp3'] = RooExponential(f'single_exp3{tag}', 'single_exp3', x, params['exp_p3'])
+        def sums(kind, sep, comps):
+            fr = [formulas[f'{kind}_frac1'], formulas[f'{kind}_frac2']]
+            pdfs[f'{kind}1'] = comps[0]
+            for n in (2, 3):
+                pdfs[f'{kind}{n}'] = RooAddPdf(
+                    f'{kind}{n}{sep}{tag}', f'{kind}{n}',
+                    RooArgList(*comps[:n]), RooArgList(*fr[:n - 1]))
 
-        pdfs['exp1'] = components['pdf_exp1']
-        pdfs['exp2'] = RooAddPdf(f'exp2{tag}', 'exp2',
-                                 RooArgList(components['pdf_exp1'], components['pdf_single_exp2']),
-                                 RooArgList(formulas['exp_frac1']))
-        pdfs['exp3'] = RooAddPdf(f'exp3{tag}', 'exp3',
-                                 RooArgList(components['pdf_exp1'], components['pdf_single_exp2'], 
-                                           components['pdf_single_exp3']),
-                                 RooArgList(formulas['exp_frac1'], formulas['exp_frac2']))
+        for k, val in enumerate([(-0.0207, -10., 10.), (-1e-2, -10, 10),
+                                 (-1e-3, -10, 10)], 1):
+            var(f'exp_p{k}', f'exp_p{k}', *val)
+        for k in (1, 2):
+            var(f'exp_c{k}', f'exp_c{k}', 0.5, 0., 1.)
+        fractions('exp', params['exp_c1'], params['exp_c2'])
+        exps = [RooExponential(f'exp1_{tag}', 'exp1', x, params['exp_p1'])] + [
+            RooExponential(f'single_exp{k}{tag}', f'single_exp{k}', x,
+                           params[f'exp_p{k}']) for k in (2, 3)]
+        components.update(zip(['pdf_exp1', 'pdf_single_exp2',
+                               'pdf_single_exp3'], exps))
+        sums('exp', '', exps)
 
-        # ===== POWER PDFs =====
-        params['frac1'] = RooRealVar(f'frac1{tag}', 'frac1', 0.3, 0., 1.)
-        params['frac2'] = RooRealVar(f'frac2{tag}', 'frac2', 0.5, 0., 1.)
-        formulas['pow_frac1'] = RooFormulaVar(f"pow_frac1{tag}", "@0", 
-                                              RooArgList(params['frac1']))
-        formulas['pow_frac2'] = RooFormulaVar(f"pow_frac2{tag}", "(1-@0)*@1", 
-                                              RooArgList(params['frac1'], params['frac2']))
+        var('frac1', 'frac1', 0.3, 0., 1.)
+        var('frac2', 'frac2', 0.5, 0., 1.)
+        fractions('pow', params['frac1'], params['frac2'])
+        for k, val in enumerate([(-2.555, -10., 10.), (-8., -20., 10.),
+                                 (-10., -20., 10.)], 1):
+            var(f'pow_p{k}', f'p{k}', *val)
+        pows = [RooGenericPdf(f'{nm}_{tag}', nm, 'TMath::Power(@0,@1)',
+                              RooArgList(x, params[f'pow_p{k}']))
+                for k, nm in enumerate(['pow1', 'pow2comp', 'pow3comp'], 1)]
+        components.update(zip(['pdf_pow1', 'pdf_pow2_comp', 'pdf_pow3_comp'],
+                              pows))
+        sums('pow', '_', pows)
 
-        params['pow_p1'] = RooRealVar(f'p1{tag}', 'p1', -2.555, -10., 10.)
-        params['pow_p2'] = RooRealVar(f'p2{tag}', 'p2', -8., -20., 10.)
-        params['pow_p3'] = RooRealVar(f'p3{tag}', 'p3', -10., -20., 10.)
-
-        # Store intermediate power PDFs
-        components['pdf_pow1'] = RooGenericPdf(f'pow1_{tag}', 'pow1',
-                                               'TMath::Power(@0,@1)',
-                                               RooArgList(x, params['pow_p1']))
-        components['pdf_pow2_comp'] = RooGenericPdf(f'pow2comp_{tag}', 'pow2comp',
-                                                    'TMath::Power(@0,@1)',
-                                                    RooArgList(x, params['pow_p2']))
-        components['pdf_pow3_comp'] = RooGenericPdf(f'pow3comp_{tag}', 'pow3comp',
-                                                    'TMath::Power(@0,@1)',
-                                                    RooArgList(x, params['pow_p3']))
-
-        pdfs['pow1'] = components['pdf_pow1']
-        pdfs['pow2'] = RooAddPdf(f'pow2_{tag}', 'pow2',
-                                 RooArgList(components['pdf_pow1'], components['pdf_pow2_comp']),
-                                 RooArgList(formulas['pow_frac1']))
-        pdfs['pow3'] = RooAddPdf(f'pow3_{tag}', 'pow3',
-                                 RooArgList(components['pdf_pow1'], components['pdf_pow2_comp'], 
-                                           components['pdf_pow3_comp']),
-                                 RooArgList(formulas['pow_frac1'], formulas['pow_frac2']))
-
-        # ===== DY CORE x CORRECTION PDFs (dyCore.py) =====
-        dy_pdfs, dy_params = dyCore.create_pdfs(x, tag)
-        pdfs.update(dy_pdfs)
-        params.update(dy_params)
-
-        # ===== BREIT-WIGNER Z PDFs, Run 2 note eqs. 5.1-5.4 (bwz.py) =====
-        bw_pdfs, bw_params = bwz.create_pdfs(x, tag)
-        pdfs.update(bw_pdfs)
-        params.update(bw_params)
-
-        # ===== FEWZ SPLINE x BERNSTEIN, Run 2 note eq. 5.5 (fewz.py) =====
-        fz_pdfs, fz_params = fewz.create_pdfs(x, tag)
-        pdfs.update(fz_pdfs)
-        params.update(fz_params)
-
-        # ===== EXP/POW + CONSTANT, LANDAU x BERNSTEIN, Run 2 note
-        # eqs. 5.9-5.11 (agnostic.py) =====
-        ag_pdfs, ag_params = agnostic.create_pdfs(x, tag)
-        pdfs.update(ag_pdfs)
-        params.update(ag_params)
-
-        # ===== MC-TUNED CORE x CORRECTION PDFs (mcCore.py) =====
+        # ===== the other families =====
+        # dyCore: DY core x correction; bwz: BWZ, Run 2 note eqs. 5.1-5.4;
+        # fewz: FEWZ x Bern, 5.5; agnostic: exp/pow + const, Landau x Bern,
+        # 5.9-5.11; mcCore: MC-tuned core x correction
+        for mod in (dyCore, bwz, fewz, agnostic):
+            more_pdfs, more_params = mod.create_pdfs(x, tag)
+            pdfs.update(more_pdfs)
+            params.update(more_params)
         if mc_core:
             mc_pdfs, mc_params = mcCore.create_pdfs(x, tag, mc_core)
             pdfs.update(mc_pdfs)
             params.update(mc_params)
 
-        # Return EVERYTHING to keep all references alive
-        return {
-            'pdfs': pdfs,
-            'params': params,
-            'components': components,
-            'formulas': formulas
-        }
+        return {'pdfs': pdfs, 'params': params, 'components': components,
+                'formulas': formulas}
+
+
+def observable(category, window=None):
+    """The mass observable over `window` (default the fit window), named as
+    sigFit.py, bkgFit.py and bwsHrare.py expect, with the range "full"."""
+    window = window or (config.XLOW, config.XHIGH)
+    x = RooRealVar(f"mh{category}", "m_{#mu#mu}", *window)
+    x.setRange("full", *window)
+    return x
+
 
 # ---------------------------------------------------------------------------
 # Helpers for the parametricfit scripts (sigFit, bkgFit, makeWorkspaces).
@@ -189,24 +160,22 @@ BKG_FAMILIES = {
 # {member: family}
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
-# The families of the Run 2 H->mumu analysis note, Sec. 5.3 (bkgFit.py
-# --all-run2), the physics-inspired 5.1-5.5 and the agnostic
-# 5.6-5.11. Every parameter floats on data; FEWZ is the only fixed input.
+# The families of the Run 2 note, Sec. 5.3 (bkgFit.py --all-run2): the
+# physics-inspired 5.1-5.5 and the agnostic 5.6-5.11.
 RUN2_FAMILIES = [
     "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5
     "bernstein", "exponential", "power",                    # 5.6-5.8
     "expconst", "powconst", "landbern",                     # 5.9-5.11
 ]
 # bkgFit.py's default: the six families of the Run 2 note's single-function
-# bias study (Sec. 6.4.1, Fig. 6.20). --all-run2 adds the rest of
-# RUN2_FAMILIES (BWZ x Bernstein, Bernstein, exp / power law + constant).
+# bias study (Sec. 6.4.1, Fig. 6.20).
 DEFAULT_FAMILIES = [
     "bwzredux", "bwzgamma", "fewzbern",                     # 5.3-5.5
     "exponential", "power", "landbern",                     # 5.7, 5.8, 5.11
 ]
 assert set(DEFAULT_FAMILIES) <= set(RUN2_FAMILIES)
-# Beyond the Run 2 note, added by bkgFit.py --extra-models: the LO DY core
-# x a data correction, and the cores tuned to MC (mcCoreFit.py) x exp(Cheb).
+# Beyond the Run 2 note (bkgFit.py --extra-models): the LO DY core and the
+# MC-tuned cores, each x a fitted correction.
 EXTRA_FAMILIES = [*dyCore.FAMILIES, *mcCore.FAMILIES]
 assert sorted(RUN2_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
 
@@ -232,71 +201,9 @@ def family_member(fam, order):
     return found[0]
 
 
-def bern_families():
-    """The families built on a Bernstein polynomial (bern, BWZ x Bern,
-    FEWZ x Bern, Landau x Bern): the ones labelled with their order, and
-    whose order buildWorkspace.py --fixed-bern-order fixes across bins."""
-    return [f for f in BKG_FAMILIES if "Bern{n}" in FAMILY_LABEL.get(f, "")]
-
-
-# How the Bernstein parameters enter, written to every fit JSON's
-# provenance ("bernstein_coefficients"): "squared", c_k = p_k^2 (bwz.py).
-# A JSON without it is from before, when the stored value WAS c_k; read
-# as p_k it would give another shape, so check_bern_coefficients stops.
+# How the Bernstein parameters enter (c_k = p_k^2, bwz.py), recorded in
+# every fit JSON's provenance ("bernstein_coefficients")
 BERN_COEFFICIENTS = "squared"
-
-
-def bern_members(names):
-    """The members of `names` that have Bernstein parameters (order >= 1
-    of a Bernstein family: not bwz)."""
-    bern = set(bern_families())
-    return [n for n in names if FAMILY_OF.get(n) in bern and member_order(n)]
-
-
-def check_bern_coefficients(prov, names, source):
-    """Stop if `source` (a fit JSON, provenance `prov`) stores Bernstein
-    parameters of `names` in another form than BERN_COEFFICIENTS."""
-    used = bern_members(names)
-    form = prov.get("bernstein_coefficients", "signed (before squaring)")
-    if used and form != BERN_COEFFICIENTS:
-        raise SystemExit(
-            f"{source}: Bernstein parameters stored as {form}, but the PDFs "
-            f"now use {BERN_COEFFICIENTS} coefficients ({', '.join(used)}); "
-            "rerun the fit that wrote it (bkgFit.py / corePdfFit.py)")
-
-
-# Members renamed since, {old: new}: bwzredux became bwzredux3 when
-# BWZRedux got its orders 1 and 2 (Nov 2026). A fit JSON naming an old one
-# is from before; check_member_names stops, as its family's F-test differs.
-RENAMED = {"bwzredux": "bwzredux3"}
-
-
-def check_member_names(names, source):
-    """Stop if `source` (a fit JSON) names a member that RENAMED has
-    since given another name."""
-    old = [n for n in names if n in RENAMED]
-    if old:
-        raise SystemExit(
-            f"{source}: {', '.join(old)} renamed since ("
-            + ", ".join(f"{o} -> {RENAMED[o]}" for o in old)
-            + "); rerun the fit that wrote it (bkgFit.py / corePdfFit.py)")
-
-
-# The Landau width of Landau x Bern, written to every fit JSON's provenance
-# ("landau_width", GeV). A JSON without it is from before, when the width
-# floated (and "landau" was a member): its Bernstein parameters belong to
-# another width, so check_landau_width stops.
-def check_landau_width(prov, names, source):
-    """Stop if `source` (a fit JSON, provenance `prov`) fitted the Landau
-    members of `names` with another width than agnostic.S_FIXED."""
-    used = [n for n in names
-            if n == "landau" or n in BKG_FAMILIES["landbern"]]
-    width = prov.get("landau_width", "floating (before it was fixed)")
-    if used and width != agnostic.S_FIXED:
-        raise SystemExit(
-            f"{source}: Landau width {width}, but Landau x Bern now has it "
-            f"fixed at {agnostic.S_FIXED:g} GeV ({', '.join(used)}); rerun "
-            "the fit that wrote it (bkgFit.py / corePdfFit.py)")
 
 
 # Plot labels, short forms of the Run 2 note's names (Fig. 6.19, Table
@@ -332,6 +239,7 @@ def model_label(name):
     if fam not in FAMILY_LABEL:
         return name
     return FAMILY_LABEL[fam].format(n=name[len(name.rstrip("0123456789")):])
+
 
 COMBINE_LIB = "/code/HiggsAnalysis/CombinedLimit/build/lib/" \
               "libHiggsAnalysisCombinedLimit.so"
@@ -413,9 +321,6 @@ def create_bkg_pdf(x, tag, name, mc_core=None):
 
     Returns (pdf, keep); keep["params"] are its FLOATING parameters.
     """
-    if name in RENAMED:
-        raise KeyError(f"'{name}' is now '{RENAMED[name]}'; rerun the fit "
-                       "that named it (bkgFit.py / corePdfFit.py)")
     if name not in BKG_NPAR:
         raise KeyError(f"unknown background model '{name}'; "
                        f"known: {sorted(BKG_NPAR)}")

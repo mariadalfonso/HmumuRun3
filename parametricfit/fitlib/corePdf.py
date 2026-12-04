@@ -23,17 +23,12 @@ The SMF is a Bernstein polynomial over the fit window, its first
 coefficient fixed to 1 (the norm floats separately): order n has n free
 parameters, like the note's order-n polynomial.
 
-Its coefficients are bounded below by 0 (POSITIVE_RANGE); those of the
-FEWZ core's own Bernstein are squares (bwz.BERN_RANGE), never negative
-either. A Bernstein polynomial with non-negative
-coefficients is positive everywhere, so the product and its integral can
-never reach zero; with negative coefficients allowed, Minuit's trial steps
-made them do so, and each such step left RooFit integrating a NaN to the
-end of its 20 Romberg steps (up to a million evaluations of the FEWZ
-formula, each). This leaves out the shapes that are only positive with a
-negative coefficient, a small corner for a modifier close to 1.
-The note used order 3 in ggH-cat0 and cat1 and order 2 in the others, and
-chose the orders with the bias study.
+Its coefficients are >= 0 (POSITIVE_RANGE), as are the FEWZ core's
+(squares, bwz.BERN_RANGE), so the product never reaches zero: with
+negative ones Minuit's trial steps did, and RooFit then integrated a NaN
+through all its Romberg steps. Shapes positive only with a negative
+coefficient, a small corner for a modifier near 1, are left out. The note
+used order 3 in ggH-cat0 and cat1 and order 2 elsewhere.
 
 Names, so that Combine shares the core across the bins of the combined
 card (text2workspace merges same-named objects of the bin workspaces):
@@ -115,7 +110,6 @@ def create_member(x, core_pdf, core, tag, order):
     prod = ROOT.RooProdPdf(member_name(core, tag), f"{core} x SMF",
                            ROOT.RooArgList(core_pdf, smf))
     return prod, free, keep + [smf]
-
 
 
 def npar(core, order):

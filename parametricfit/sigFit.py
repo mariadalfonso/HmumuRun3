@@ -1,25 +1,20 @@
 """
-sigFit.py -- standalone H->mumu signal shape fits.
+sigFit.py -- H->mumu signal shape fits, in conda (ROOT >= 6.24's
+RooCrystalBall; no Combine needed).
 
-No Combine dependency for the fitting itself: uses ROOT's built-in
-RooCrystalBall (ROOT >= 6.24), so this runs in the plain conda env.
-
-Signal shape model
-------------------
-Six CB parameters are fitted to MC per (category, BDT bin, production mode)
-and then frozen. The PDF does not see cb_mu / cb_sigma directly; it sees:
+Six DSCB parameters are fitted to the MC per (category, BDT bin,
+production mode) and then frozen. The PDF sees
 
     mean  = (cb_mu + MH - 125) * (1 + scale_unc * CMS_scale_m)
     sigma =  cb_sigma          * (1 + res_unc   * CMS_res_m)
 
-  MH           Higgs mass hypothesis (GeV). Additive shift, so the same
-               workspace can be re-evaluated at 124, 126, ... for a mass
-               scan. Combine drives this with -m. NOT a systematic.
-  CMS_scale_m  unit-Gaussian nuisance for muon momentum scale
-  CMS_res_m    unit-Gaussian nuisance for muon momentum resolution
+  MH           the Higgs mass hypothesis (GeV), an additive shift that
+               Combine sets with -m (a mass scan, not a systematic)
+  CMS_scale_m  unit-Gaussian nuisance, muon momentum scale
+  CMS_res_m    unit-Gaussian nuisance, muon momentum resolution
 
-The nuisances are exactly degenerate with cb_mu / cb_sigma, so they are
-pinned to zero during the MC fit and only released afterwards.
+The nuisances are degenerate with cb_mu / cb_sigma, so they are pinned to
+zero for the MC fit and released after.
 
 Usage
 -----
@@ -31,14 +26,13 @@ Usage
 """
 
 import argparse
-import json
 import os
-from datetime import datetime, timezone
 
 import ROOT
 
 # importing style (signal imports it too) sets ROOT up for batch plotting
-from fitlib import bdtBins, config, signal, style
+from fitlib import config, signal, style
+from fitlib import pdfDefinitions as pdefs
 
 
 def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
@@ -51,35 +45,22 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
     year = normalize_year(year)        # '_Run3' -> 'Run3'
 
     tag_cat = f"{category}_{binMVA}_{year}"
-    x = ROOT.RooRealVar(f"mh{category}", "m_{#mu#mu}", config.XLOW, config.XHIGH)
-    x.setRange("full", config.XLOW, config.XHIGH)
-
+    x = pdefs.observable(category)
     w = ROOT.RooWorkspace("w", "workspace")
     nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
 
-    # plots go to <plotdir>/<category>/ so a run over all categories does not
-    # dump ~30 files into one directory
     catdir = os.path.join(plotdir, category)
 
     # The shape is fitted on the MC eras; the yield is extrapolated to every
     # era of the year (2025/2026 borrow 2024's yield per fb^-1).
     scales = signal_yield_scales(year)
 
-    dump = {
-        "provenance": {
-            "written_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "config.git_commit": config.git_commit(),
-            "category": category, "bin": binMVA, "year": year,
-            **bdtBins.selection_record(category, binMVA),
-            "yield_scales": scales,
-            "lumi": {e: LUMIS[e]
-                     for e in expand_year(year, DATA_YEAR_GROUPS)},
-            "fit_range": [config.XLOW, config.XHIGH],
-            "n_bins": nbins,
-            "bins_per_gev": config.BINS_PER_GEV,
-        },
-        "fits": {},
-    }
+    prov = config.provenance(
+        category, binMVA, year, yield_scales=scales,
+        lumi={e: LUMIS[e] for e in expand_year(year, DATA_YEAR_GROUPS)},
+        fit_range=[config.XLOW, config.XHIGH], n_bins=nbins,
+        bins_per_gev=config.BINS_PER_GEV)
+    dump = {"provenance": prov, "fits": {}}
 
     keep = []   # hold references so PyROOT does not collect mid-loop
     for sig in modes:
@@ -123,10 +104,8 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
           + f"; total {dump['yields']['total']:.2f}")
 
     os.makedirs(wsdir, exist_ok=True)
-    
-    # Name by the modes being fit, so single-mode runs don't clobber each
-    # other. When the full default set for the category is run, keep the
-    # plain per-category name (that's the combined workspace Combine wants).
+    # the full set of modes gets the plain name Combine wants; a subset is
+    # named by its modes, so single-mode runs do not overwrite it
     if set(modes) == set(config.MC_LIST[category]):
         out_tag = tag_cat                       # e.g. ggHcat_incl_Run3
     else:
@@ -136,8 +115,7 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
     w.writeToFile(wsfile)
 
     jsonfile = f"{wsdir}/Signal_{out_tag}_params.json"
-    with open(jsonfile, "w") as fh:
-        json.dump(dump, fh, indent=2, sort_keys=True)
+    config.write_json(jsonfile, dump)
 
     print(f"\nwrote {wsfile}")
     print(f"wrote {jsonfile}")
@@ -152,7 +130,6 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
                 and not r["fit_quality"]["ok"])
     if n_bad:
         print(f"WARNING: {n_bad} fit(s) flagged for review in {tag_cat}")
-
 
 
 # ---------------------------------------------------------------------------

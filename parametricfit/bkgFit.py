@@ -1,82 +1,50 @@
 """
 bkgFit.py -- blinded background fit, with an F-test-selected envelope.
 
-Blinding
---------
-    Higgs SR   120 - 130 GeV        blinded
-    sideband   110-120 + 130-150    what the fit sees
-
-The normalisation is extrapolated from the sideband.
-
-The full-range data is saved in the workspace as `datahist_<tag>` for the observed results.
+The fit sees the sidebands 110-120 and 130-150 GeV only (120-130 blinded);
+the normalisation is extrapolated from them.
 
 Model selection
 ---------------
+  1. F-test within each nested family: the lowest order whose successor is
+     not justified at p < F_THRESHOLD, over the orders whose sideband chi2
+     p-value exceeds GOF_THRESHOLD (a family with none is left out:
+     rejected_by_gof in the JSON). Each order is fitted from its default
+     start and from the fit of the order below (seed_values), keeping the
+     better. A failed fit ends its family at the order below. Minuit
+     status 1 (valid minimum, Hessian forced positive-definite) counts as
+     converged and is flagged; --strict-status keeps status 0 only.
+     Families: the six of the Run 2 note's single-function bias study,
+     Sec. 6.4.1 (DEFAULT_FAMILIES: BWZRedux, BWZGamma, FEWZ x Bern, S-Exp,
+     S-Pow, Landau x Bern); --all-run2 adds the rest of Sec. 5.3
+     (RUN2_FAMILIES: BWZ x Bern, Bernstein, exp / power law + const);
+     --extra-models adds EXTRA_FAMILIES (dyexp, dypow and, once
+     mcCoreFit.py has written MCcore_<tag>.json, mcexp, mcpow, mcdy).
+  2. The envelope: every family's pick, ordered by penalised NLL,
+     NLL + 0.5 * npar, as Combine compares them: the lowest is pdfindex 0.
 
-  1. F-test within each nested family: take the lowest order where
-     adding the next parameter is not justified at p < F_THRESHOLD. Each
-     order is fitted from its default start and from the fit of the order
-     below (seed_values); the better one is kept, so a higher order does
-     not lose to a local minimum. A failed fit ends its family: the
-     order below it is kept. Minuit status 1 (a valid minimum, its
-     Hessian forced positive-definite) counts as converged and is
-     flagged; anything above 1 has failed. --strict-status keeps status
-     0 only.
-     The families are the six of the Run 2 note's single-function bias
-     study, Sec. 6.4.1 (DEFAULT_FAMILIES in pdfDefinitions.py):
-     BWZRedux, BWZGamma, FEWZ x Bernstein, exponential and power-law
-     sums, Landau x Bernstein. --all-run2 adds the rest of the note's
-     Sec. 5.3 (RUN2_FAMILIES): BWZ x Bernstein, Bernstein, exponential /
-     power law + constant. --extra-models adds EXTRA_FAMILIES: the DY-core families dyexp and
-     dypow and -- when mcCoreFit.py has written MCcore_<tag>.json -- the
-     MC-tuned-core families mcexp, mcpow and mcdy.
-     The F-test runs over the orders whose sideband chi2 p-value exceeds
-     GOF_THRESHOLD: an order that fails the goodness of fit is skipped and
-     never picked, so each family's pick passes it and is the order that
-     describes the sideband best. A family with no passing order is left
-     out (rejected_by_gof in the JSON).
-  2. The envelope: every family's pick.
-  3. Order the picks by penalised NLL, NLL + 0.5 * npar, as Combine
-     compares them: the lowest is pdfindex 0, the default member.
-
-Everything that survives goes into the RooMultiPdf envelope, which covers
-the ignorance about the shape.
-
---single [MODEL] uses ONE function instead of the envelope: the
-best-fitting pick (pdfindex 0), or MODEL. That is what the
-single-function bias test (biasStudy.py --mode single) tests, so the
-limit then matches the bias test; its spurious signal is the modelling
-uncertainty the envelope would otherwise cover. The F-test and the
-family picks are unchanged (family_choice in the JSON, so the
---members families cards and the bias study keep every truth); only the
-envelope written to the JSON becomes [MODEL], and makeWorkspaces.py
-builds a one-member multipdf from it. It overwrites the envelope JSON in
---wsdir: rerun without --single to go back, or give it its own --wsdir.
+--single [MODEL] uses ONE function instead of the envelope: the best pick
+(pdfindex 0), or MODEL, as the single-function bias test (biasStudy.py
+--mode single) tests it; its spurious signal then covers the modelling
+uncertainty. The F-test and family_choice are unchanged (the --members
+families cards and the bias study keep every truth); only the JSON's
+envelope becomes [MODEL]. It overwrites the envelope JSON in --wsdir:
+rerun without --single to go back, or give it its own --wsdir.
 
 Outputs
 -------
-This script performs fits, but it does not write the Combine workspace.
-It runs in conda (ROOT >= 6.28) and writes everything the workspace needs:
+In conda (ROOT >= 6.28); no Combine workspace is written here:
 
     Bkg_<tag>_params.json   envelope, fitted parameters of every
                             candidate, extrapolated norm
     Bkg_<tag>_data.root     TH1D data_<tag>, the FULL-range data
 
-and redraws the note's Table 6.13 (fitlib/bkgTable.py) over every BDT bin
-fitted so far in --wsdir: <plotdir>/<cat>/bkg_table_<cat>_<year>.png,
-complete once the last bin is fitted.
-
-makeWorkspaces.py then rebuilds the PDFs from these inside the Combine
-container and writes the RooMultiPdf workspace bwsHrare.py reads, with
-tag = "<cat>_<bin>_<year>":
-
-    multipdf_<tag>_bkg        RooMultiPdf
-    pdfindex_<tag>            RooCategory
-    multipdf_<tag>_bkg_norm   RooRealVar, floating
-    datahist_<tag>            RooDataHist, FULL range
-
-Note the tag is built exactly as bwsHrare does, so an empty --bin gives
-the double underscore ("VBFcat__Run3") that the existing datacards have.
+and the note's Table 6.13 (fitlib/bkgTable.py) over every bin fitted so
+far in --wsdir: <plotdir>/<cat>/bkg_table_<cat>_<year>.png.
+makeWorkspaces.py rebuilds the PDFs from these in the Combine container:
+multipdf_<tag>_bkg, pdfindex_<tag>, multipdf_<tag>_bkg_norm (floating)
+and datahist_<tag> (full range), tag = "<cat>_<bin>_<year>" exactly as
+bwsHrare builds it, so an empty --bin gives "VBFcat__Run3".
 
 Usage
 -----
@@ -94,14 +62,12 @@ Usage
 """
 
 import argparse
-import json
 import math
 import os
-from datetime import datetime, timezone
 
 import ROOT
 
-from fitlib import bdtBins, bkgTable, config, fewz, mcCore, style
+from fitlib import bdtBins, bkgTable, bwz, config, fewz, mcCore, style
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
 from fitlib import pdfDefinitions as pdefs
@@ -112,11 +78,9 @@ fewz.quiet_bin_integrator()      # its RooBinIntegrator warning, every fit
 # ---------------------------------------------------------------------------
 # blinding
 # ---------------------------------------------------------------------------
-# Blinded window for the BACKGROUND FIT, narrower than the analysis's
-# `isH` (115-135): the fit only needs the signal region masked, and 120-130
-# leaves 30 of the 40 GeV to constrain the shape. Everything downstream --
-# the named ranges, the chi2 bin merging, the shaded box on the plot, f_sb
-# and so the extrapolated norm -- follows from these two numbers.
+# Narrower than the analysis's `isH` (115-135): 120-130 leaves 30 of the
+# 40 GeV to the shape. The ranges, the chi2 merging, the plot's box and
+# f_sb (so the norm) all follow from these two numbers.
 SR_LO, SR_HI = 120.0, 130.0        # blinded Higgs signal region
 R_SB_LOW = "sbLow"                 # 110 - 120
 R_SB_HIGH = "sbHigh"               # 130 - 150
@@ -125,38 +89,27 @@ R_FULL = "full"
 # ---------------------------------------------------------------------------
 # model selection
 # ---------------------------------------------------------------------------
-# F-test: add a parameter only if 2*dNLL against chi2_(dnpar) gives
-# p < F_THRESHOLD. 0.05 is the usual choice.
+# F-test: one more parameter only if 2 dNLL gives p < F_THRESHOLD
 F_THRESHOLD = 0.05
-# Penalty per free parameter on the sideband NLL, as RooMultiPdf applies it
-# when Combine profiles pdfindex (its correction factor, 0.5). The envelope
-# member with the lowest penalised NLL becomes pdfindex 0, the default.
+# per free parameter on the sideband NLL, as RooMultiPdf's correction
+# factor when Combine profiles pdfindex
 NLL_PENALTY_PER_PAR = 0.5
-# Minuit status 1: the minimum is valid (EDM below tolerance, no call
-# limit), but the Hessian had to be made positive-definite. It comes from
-# near-degenerate parameters -- a sum's extra term, BWZRedux's c against
-# a and b -- and leaves the NLL, which is all the F-test, the GOF and
-# Combine use, intact. As corePdfFit.py; --strict-status keeps 0 only.
+# Minuit status 1: a valid minimum whose Hessian was forced
+# positive-definite (near-degenerate parameters: a sum's extra term,
+# BWZRedux's c against a and b). The NLL, all the F-test, the GOF and
+# Combine use, is intact. --strict-status keeps 0 only.
 ACCEPT_STATUS = (0, 1)
-# GOF_THRESHOLD and CHI2_MIN_BIN_SIGNIFICANCE: fitlib/gof.py, shared with
-# mcCoreFit.py
 
-# normalisation is extrapolated from the sideband, so give it room
-NORM_RANGE = (0.2, 5.0)            # x the extrapolated value
+NORM_RANGE = (0.2, 5.0)            # x the extrapolated norm, in Combine
 
-# Data gets a FILLED circle. sigFit uses an open one (24) for simulation,
-# so the two are distinguishable at a glance: open = MC, filled = data.
-# The SIZE still comes from sigFit, so the points match in scale.
+# filled circles for data; open (style.DATA_MARKER_STYLE) are MC
 DATA_MARKER_STYLE = 20
 
 # ---------------------------------------------------------------------------
 # plotting
 # ---------------------------------------------------------------------------
-# y-title offset for the TALL upper pad; the ratio-pad offset is too small
-# there and puts the title on top of the tick labels
-MAIN_Y_TITLE_OFFSET = 1.8
-# ratio-pad range and ticks: the sideband scatter is a few %, and
-# 0.9 / 1.0 / 1.1 alone keep the labels apart (the default 510 crowds them)
+MAIN_Y_TITLE_OFFSET = 1.8       # the tall upper pad's y title
+# ratio pad: the sideband scatter is a few %; 503 keeps the labels apart
 RATIO_LO, RATIO_HI = 0.85, 1.15
 RATIO_NDIV = 503
 
@@ -212,21 +165,14 @@ def full_yield(n_sb, fit):
 
 def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
                   accept=ACCEPT_STATUS):
-    """Fit one candidate on the sideband only.
+    """Fit one candidate on the sideband only, from its default start and,
+    if given, from `seed` ({parameter: value}, seed_values), keeping the
+    better (an accepted status first, then the lower NLL); a best fit not
+    in `accept` is retried from where it stopped (below). `start` says
+    which was kept: "default" or "seeded" [", retried (...)"].
 
-    seed: {parameter name: value}, a second start (seed_values: the fit of
-    the order below, carried over). The fit is run from the default start
-    and, if given, from the seed; the better result is kept (an accepted
-    status first, then the lower NLL). A best fit that still did not
-    converge (a status not in `accept`) is retried from where it stopped,
-    with the NLL offset and then also with strategy 1, keeping the better
-    by the same rule. `start` records which one it was ("default" or
-    "seeded", plus ", retried (...)" if a retry was kept).
-
-    Returns a dict with the masked NLL (for the F-test), the sideband
-    chi2 and its p-value (for the GOF cut), and the fraction of the PDF
-    that lies in the sideband (for the normalisation extrapolation).
-    """
+    Returns a dict with the masked NLL (F-test), the status, the fitted
+    parameters and the PDF's fraction in the sideband (the norm)."""
     pdf, keep = pdefs.create_bkg_pdf(x, tag, name, mc_core)
     npar = pdefs.BKG_NPAR[name]
     pars = keep["params"]
@@ -273,14 +219,11 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
         else:
             load(kept)
 
-    # a fit that did not converge (status 2, 3, ...: e.g. 3, Migrad's EDM
-    # stayed above its tolerance): retry from where it stopped, with the
-    # NLL offset (RooFit subtracts its starting value, so Minuit works on
-    # differences of O(1) instead of an NLL of O(1e6), where rounding in
-    # the sum over bins can be as large as the steps near the minimum),
-    # then also with strategy 1. The NLL a retry reports is the offset
-    # one, so its NLL is put on the scale of the others by evaluating one
-    # unoffset NLL at both minima.
+    # not converged (e.g. status 3, EDM above tolerance): retry from there
+    # with the NLL offset (Minuit then works on O(1) differences, not an
+    # NLL of O(1e6) whose rounding matches the steps near the minimum),
+    # then also with strategy 1. A retry reports the offset NLL, so it is
+    # put on the others' scale with one unoffset NLL evaluated at both.
     nll_val = res.minNll()
     if res.status() not in accept:
         nll_fn = pdf.createNLL(data, ROOT.RooFit.Range(sb_range))
@@ -299,35 +242,30 @@ def fit_candidate(x, data, name, tag, sb_range, mc_core=None, seed=None,
             if res.status() in accept:
                 break
 
-    # sideband fraction: what part of the PDF lies in the sideband once
-    # normalised over the full range. Needed to turn the observed sideband
-    # count into a full-range yield.
+    # the fraction of the PDF (normalised over the window) in the sideband,
+    # which turns the sideband count into the window's yield
     nset = ROOT.RooArgSet(x)
     itg_sb = pdf.createIntegral(nset, ROOT.RooFit.NormSet(nset),
                                 ROOT.RooFit.Range(sb_range)).getVal()
 
-    # fitted values by parameter name, for makeWorkspaces.py to rebuild from
-    params = {p.GetName(): {"value": p.getVal(), "error": p.getError(),
-                            "min": p.getMin(), "max": p.getMax()}
-              for p in keep["params"]}
-
     return {"name": name, "pdf": pdf, "keep": keep, "npar": npar,
-            "params": params, "start": start,
+            "params": param_record(keep["params"]), "start": start,
             "nll": nll_val, "status": res.status(),
             "cov_qual": res.covQual(), "edm": res.edm(),
             "sb_fraction": itg_sb, "result": res}
 
 
+def param_record(pars):
+    """{name: value, error, min, max}: what makeWorkspaces.py rebuilds from"""
+    return {p.GetName(): {"value": p.getVal(), "error": p.getError(),
+                          "min": p.getMin(), "max": p.getMax()}
+            for p in pars}
+
+
 def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar):
-    """chi2 over SIDEBAND BINS ONLY, with low-significance bins merged.
-
-    A goodness-of-fit that included bins the fit never saw would not be a
-    goodness-of-fit. pdf.getVal(nset) is normalised over the FULL window,
-    so the expectation in a bin is norm_full * density * binwidth, with
-    norm_full = full_yield(n_sb, fit) = n_sb / f_sb.
-
-    The merging is what makes the p-value trustworthy in the sparse tail.
-    """
+    """chi2 over the sideband bins only (fitlib/gof.py, low-significance
+    bins merged), the expectation norm_full * density * binwidth with the
+    density normalised over the full window and norm_full = n_sb / f_sb."""
     threshold = CHI2_MIN_BIN_SIGNIFICANCE
     h_pdf = pdf_histogram(x, h, pdf, norm_full, f"hpdf_{pdf.GetName()}")
     rec = chi2_test(h, h_pdf, SR_LO, SR_HI, npar, threshold)
@@ -338,12 +276,10 @@ def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar):
     return rec
 
 
-# Bernstein-type families: the prefix of their coefficient names. c0 is
-# fixed to 1 and has no parameter; c1..cn are <prefix><k>_<tag>.
+# Bernstein families: their parameters c1..cn are <prefix><k>_<tag>
 BERN_COEF = {"bernstein": "bern_c", "bwzbern": "bwzbern_c",
              "fewzbern": "fewzbern_c", "landbern": "landbern_c"}
-# sums of exponentials / power laws: the fraction that keeps the components
-# of the order below (<name><tag>, no underscore), per member
+# exp / pow sums: the fraction (<name><tag>) of the order below's terms
 SUM_FRAC = {"exp2": "exp_c1", "exp3": "exp_c2",
             "pow2": "frac1", "pow3": "frac2"}
 SEED_FRAC = 0.99
@@ -359,9 +295,8 @@ def seed_values(name, family, prev, tag):
     """A start for `name` at the fit of `prev`, the order below it.
 
     Parameters the two share keep prev's fitted values. Then, per family:
-      Bernstein types   degree elevation, c'_k = k/(n+1) c_(k-1)
-                        + (1 - k/(n+1)) c_k on the c_k = p_k^2: the
-                        same polynomial, so the start reproduces prev
+      Bernstein types   degree elevation (bwz.elevate) of the c_k = p_k^2:
+                        the same polynomial, so the start reproduces prev
                         exactly;
       exp / pow sums    the components of prev keep SEED_FRAC of the
                         weight, the new one starts at its default: close to
@@ -371,17 +306,14 @@ def seed_values(name, family, prev, tag):
     """
     vals = {n: p["value"] for n, p in prev["params"].items()}
     if family in BERN_COEF:
-        # the parameters are p_k, the coefficients c_k = p_k^2 (bwz.py):
-        # elevate the c_k, then back to p_k >= 0. Each c'_k is an average
-        # of two c_k >= 0, so its square root always exists.
+        # elevate the c_k = p_k^2, then back to p_k >= 0 (each c'_k is an
+        # average of two c_k >= 0, so the root exists)
         pre = BERN_COEF[family]
         n = 0
         while f"{pre}{n + 1}_{tag}" in vals:
             n += 1
         b = [1.0] + [vals[f"{pre}{k}_{tag}"] ** 2 for k in range(1, n + 1)]
-        for k in range(1, n + 2):
-            r = k / (n + 1)
-            c = r * b[k - 1] + (1 - r) * (b[k] if k <= n else 0.0)
+        for k, c in enumerate(bwz.elevate(b)[1:], 1):
             vals[f"{pre}{k}_{tag}"] = math.sqrt(c)
     elif name in SUM_FRAC:
         vals[f"{SUM_FRAC[name]}{tag}"] = SEED_FRAC
@@ -390,22 +322,13 @@ def seed_values(name, family, prev, tag):
 
 def ftest(fits, family, failed=None, gof_ok=None):
     """Lowest order in `family` that passes the goodness of fit and whose
-    successor is not justified.
+    successor is not justified: 2 (NLL_low - NLL_high), both of the same
+    masked likelihood, against chi2 of the difference in npar.
 
-    2*(NLL_low - NLL_high) is compared with chi2 at the difference in
-    parameter count. Both NLLs come from the same masked likelihood, so
-    the comparison is valid; mixing a blinded and an unblinded fit here
-    would not be.
-
-    gof_ok(name): whether an order passes the goodness of fit. An order
-    that fails it is never picked: it is skipped, and the F-test compares
-    the orders that pass (the next one up against the last one kept). A
-    family with no passing order has no pick.
-
-    failed: the members whose fit failed. Once an order is kept, the chain
-    stops at the first failed order after it: the order below is kept,
-    rather than comparing across the gap with an order whose predecessor
-    was never tested.
+    gof_ok(name): an order failing it is skipped (the next one up is
+    compared with the last kept); a family with no passing order has no
+    pick. failed: members whose fit failed; once an order is kept, the
+    first failed one after it stops the chain. Returns (pick, steps).
     """
     failed = failed or {}
     gof_ok = gof_ok or (lambda n: True)
@@ -457,25 +380,44 @@ def blind_box(y_lo, y_hi):
     return box
 
 
+def bin_centres(bw):
+    """The centres of bins of width bw across the window."""
+    xv = config.XLOW + 0.5 * bw
+    while xv < config.XHIGH:
+        yield xv
+        xv += bw
+
+
+def ratio_graph(graph, ref, bw, points):
+    """Fill `graph` with y / ref per (x, y, ey) of `points`, ref the curve
+    averaged over the bin of width bw around x. Points where ref <= 0 are
+    left out, and, with an error ey (not None), those where y <= 0."""
+    k = 0
+    for xv, yv, ey in points:
+        f = ref.average(xv - 0.5 * bw, xv + 0.5 * bw)
+        if f <= 0 or (ey is not None and yv <= 0):
+            continue
+        graph.SetPoint(k, xv, yv / f)
+        if ey is not None:
+            graph.SetPointError(k, 0.0, ey / f)
+        k += 1
+    return graph
+
+
 def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
                   sb_range, save_pdf, nbins, n_sb, labels=None,
                   best_tag="best"):
     """Data with the SR suppressed, every envelope member drawn across the
     full range, and a ratio panel against the best-fit model.
 
-    Two RooFit details matter here:
-      * data.plotOn(..., CutRange(sideband)) ZEROES the SR bins but still
-        draws them, so the SR points are removed from the RooHist
-        afterwards. That removal is the blinding on the plot.
-      * Each curve gets its yield explicitly, Normalization(n_sb / f_sb,
-        NumEvent), AND NormRange(full). Without an explicit NormRange,
-        RooFit sees the "fitrange" attribute fitTo(Range=sideband) left on
-        x and normalises the curve to the sideband instead, putting it
-        1/f_sb too high. The explicit yield is the same extrapolation the
-        chi2 and the workspace norm use, so all three agree.
+    Two RooFit details:
+      * CutRange(sideband) ZEROES the SR bins but still draws them; the
+        SR points are removed from the RooHist afterwards (the blinding).
+      * Each curve gets its yield, Normalization(n_sb / f_sb, NumEvent),
+        AND NormRange(full): otherwise RooFit normalises to the
+        "fitrange" fitTo(Range=sideband) left on x, 1/f_sb too high.
 
-    The legend names each member as the Run 2 note does, with its order
-    (pdfDefinitions.model_label); `labels` overrides that per member.
+    Legend names: pdfDefinitions.model_label, or `labels` per member.
     """
     labels = labels or {}
     frame = x.frame(ROOT.RooFit.Title(""))
@@ -499,9 +441,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
         fits[nm]["pdf"].plotOn(
             frame, ROOT.RooFit.Name(nm),
             ROOT.RooFit.Range(R_FULL),
-            # explicit, or RooFit silently normalises to the last fit
-            # range (the sideband) and the curve comes out 1/f_sb too high
-            ROOT.RooFit.NormRange(R_FULL),
+            ROOT.RooFit.NormRange(R_FULL),          # see the docstring
             ROOT.RooFit.Normalization(full_yield(n_sb, fits[nm]),
                                       ROOT.RooAbsReal.NumEvent),
             ROOT.RooFit.LineColor(cols[i % len(cols)]),
@@ -519,39 +459,22 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
 
     # ratio of data and of each member to the best-fit model
     cbest = frame.getCurve(best)
-    rgraphs = []
-    g = ROOT.TGraphErrors()
-    k = 0
-    for i in range(hdat.GetN()):
-        xv, yv = hdat.GetPointX(i), hdat.GetPointY(i)
-        ey = hdat.GetErrorY(i)
-        f = cbest.average(xv - 0.5 * bw, xv + 0.5 * bw)
-        if yv <= 0 or f <= 0:
-            continue
-        g.SetPoint(k, xv, yv / f)
-        g.SetPointError(k, 0.0, ey / f)
-        k += 1
+    g = ratio_graph(ROOT.TGraphErrors(), cbest, bw,
+                    [(hdat.GetPointX(i), hdat.GetPointY(i), hdat.GetErrorY(i))
+                     for i in range(hdat.GetN())])
     g.SetMarkerStyle(DATA_MARKER_STYLE)
     g.SetMarkerSize(style.DATA_MARKER_SIZE)
     g.SetMarkerColor(ROOT.kBlack)
     g.SetLineColor(ROOT.kBlack)
-    rgraphs.append(g)
-
+    rgraphs = [g]
     for i, nm in enumerate(envelope):
         if nm == best:
             continue
         c = frame.getCurve(nm)
-        gr = ROOT.TGraph()
-        npt = 0
-        xv = config.XLOW + 0.5 * bw
-        while xv < config.XHIGH:
-            fb = cbest.average(xv - 0.5 * bw, xv + 0.5 * bw)
-            fn = c.average(xv - 0.5 * bw, xv + 0.5 * bw)
-            if fb > 0:
-                gr.SetPoint(npt, xv, fn / fb)
-                npt += 1
-            xv += bw
-        gr.SetLineColor(cols[(i) % len(cols)])
+        gr = ratio_graph(ROOT.TGraph(), cbest, bw,
+                         [(xv, c.average(xv - 0.5 * bw, xv + 0.5 * bw), None)
+                          for xv in bin_centres(bw)])
+        gr.SetLineColor(cols[i % len(cols)])
         gr.SetLineStyle(ROOT.kDashed)
         gr.SetLineWidth(2)
         rgraphs.append(gr)
@@ -575,10 +498,7 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     frame.Draw("same")
 
     keep = [box]
-    latex = ROOT.TLatex()
-    latex.SetNDC()
-    latex.SetTextFont(42)
-    latex.SetTextSize(style.ANN_TEXT_SIZE)
+    latex = style.latex(style.ANN_TEXT_SIZE)
     dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
     for i, ln in enumerate(style.header_lines(label) +
                            [f"blinded {SR_LO:g}-{SR_HI:g} GeV"]):
@@ -587,15 +507,11 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
 
     # wide enough for the note-style names: from just right of the text block
     # on the left to the frame's edge
-    leg = ROOT.TLegend(style.PAD_LEFT_MARGIN + 0.31,
+    leg = style.legend(style.PAD_LEFT_MARGIN + 0.31,
                        1 - style.PAD_TOP_MARGIN - 0.04
                        - 0.048 * (len(envelope) + 1),
                        1 - style.PAD_RIGHT_MARGIN - 0.01,
-                       1 - style.PAD_TOP_MARGIN - 0.04)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.026)
+                       1 - style.PAD_TOP_MARGIN - 0.04, 0.026)
     leg.SetMargin(0.12)
     leg.AddEntry(frame.getHist("dat"), "Data (sideband)", "pe")
     for nm in envelope:
@@ -619,17 +535,14 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
     rframe.Draw("axis same")
     keep += [one, rbox] + rgraphs
 
-    os.makedirs(os.path.dirname(outbase), exist_ok=True)
     canvas.Update()
-    canvas.SaveAs(f"{outbase}_envelope.png")
-    if save_pdf:
-        canvas.SaveAs(f"{outbase}_envelope.pdf")
+    style.save(canvas, f"{outbase}_envelope", save_pdf)
     del keep, pad1, pad2, outer, canvas
 
 
 # ---------------------------------------------------------------------------
 
-def main():
+def parse_args():
     ap = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -679,58 +592,21 @@ def main():
     args.wsdir = args.wsdir or config.default_wsdir(args.year)
     args.plotdir = args.plotdir or os.path.expanduser(
         "~/public_html/HmumuFits/bkg_fits")
-    if args.candidates:
-        model_set = "candidates"
-    else:
-        model_set = ("run2" if args.all_run2 else "bias6") + (
-            "+extra" if args.extra_models else "")
-    # the MC cores only matter when mc* members can be asked for
-    use_mc = bool(args.candidates or args.extra_models) \
-        and not args.no_mc_core
+    return args
 
-    style.setup_style()
-    if args.bins_per_gev:
-        config.BINS_PER_GEV = args.bins_per_gev
-    nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
 
-    # exactly bwsHrare's tag, double underscore and all
-    tag = f"{args.category}_{args.bin}_{args.year}"
-    label = f"{args.category} {args.bin or 'incl'} data"
-
-    print(f"category : {args.category}"
-          f"\nbin      : {args.bin or '(empty)'}"
-          f"\nyear     : {args.year}"
-          f"\ntag      : {tag}"
-          f"\nwindow   : {config.XLOW:g}-{config.XHIGH:g} GeV, {nbins} bins"
-          f"\nblinded  : {SR_LO:g}-{SR_HI:g} GeV"
-          f"\nsideband : {config.XLOW:g}-{SR_LO:g} + {SR_HI:g}-{config.XHIGH:g} GeV")
-
-    # ---- data ----------------------------------------------------------
-    h = load_data(args.category, args.bin, args.year, nbins)
-    x = ROOT.RooRealVar(f"mh{args.category}", "m_{#mu#mu}",
-                        config.XLOW, config.XHIGH)
-    sb_range = setup_ranges(x)
-    data = ROOT.RooDataHist(f"datahist_{tag}", "data",
-                            ROOT.RooArgList(x), h)
-
-    sb_idx = sideband_bins(h)
-    n_sb = sum(h.GetBinContent(i) for i in sb_idx)
-    n_full = h.Integral(1, h.GetNbinsX())
-    print(f"\nevents   : {n_full:.0f} in the window, {n_sb:.0f} in the "
-          f"sideband ({100 * n_sb / n_full:.1f} %)")
-    print(f"sideband bins used for chi2: {len(sb_idx)} of {nbins}")
-
-    # ---- MC-tuned cores (mcCoreFit.py) ---------------------------------
+def load_mc_core(args, tag):
+    """(file, the frozen MC cores of mcCoreFit.py or None): only read when
+    mc* members can be asked for."""
     mc_file = args.mc_core or os.path.join(args.wsdir, f"MCcore_{tag}.json")
     mc_core = None
     if not (args.candidates or args.extra_models):
         print("\nMC cores : not used (Run 2 families; --extra-models "
               "adds the MC-tuned cores)")
-    elif not use_mc:
+    elif args.no_mc_core:
         print("\nMC cores : off (--no-mc-core)")
     elif os.path.isfile(mc_file):
-        with open(mc_file) as fh:
-            mc_rec = json.load(fh)
+        mc_rec = config.read_json(mc_file)
         bdtBins.check_selection(mc_rec["provenance"], args.category,
                                 args.bin, os.path.basename(mc_file))
         mc_core = mc_rec["cores"] or None
@@ -741,8 +617,12 @@ def main():
     else:
         print(f"\nMC cores : none ({mc_file} not found; run mcCoreFit.py "
               f"for the mcexp/mcpow/mcdy families)")
+    return mc_file, mc_core
 
-    # ---- fit every candidate -------------------------------------------
+
+def fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb, mc_core):
+    """Fit every candidate on the sideband (each also from the fit of the
+    order below). Returns (fits, failed): converged or not."""
     def available(nm):
         return not mcCore.is_member(nm) or \
             nm.rstrip("0123456789") in (mc_core or {})
@@ -762,7 +642,6 @@ def main():
     fits, failed = {}, {}
     below = lower_order()
     for nm in names:
-        # a second start at the fit of the order below, if that one fitted
         fam, prev = below.get(nm, (None, None))
         seed = (seed_values(nm, fam, fits[prev], tag) if prev in fits
                 else None)
@@ -788,10 +667,7 @@ def main():
               f"{f['chi2_ndf']:>10.3f}{f['pvalue']:>9.3f}"
               f"{f['sb_fraction']:>8.3f}{f['status']:>8}{flag}")
         # a failed fit never enters the F-test or the envelope
-        if not ok:
-            failed[nm] = f
-        else:
-            fits[nm] = f
+        (fits if ok else failed)[nm] = f
 
     if failed:
         print("\nWARNING: failed fits, excluded from the envelope: "
@@ -799,10 +675,12 @@ def main():
                           for nm, f in failed.items()))
     if not fits:
         raise SystemExit("no candidate fitted")
+    return fits, failed
 
-    # ---- F-test within families, over the orders that pass the GOF ----
-    def gof_ok(nm):
-        return fits[nm]["pvalue"] > GOF_THRESHOLD
+
+def pick_families(fits, failed, gof_ok):
+    """Each family's F-test pick over its orders passing the GOF.
+    Returns (chosen, ftests, rejected) as the JSON records them."""
     print(f"\nF-test within families (p < {F_THRESHOLD} justifies the "
           f"extra parameter), over the orders with GOF p > {GOF_THRESHOLD}")
     chosen, ftests, rejected = {}, {}, {}
@@ -832,53 +710,104 @@ def main():
                   f"p={st['pvalue']:.4f}  "
                   f"{'justified' if st['justified'] else 'NOT justified'}")
         print(f"  {fam:<12} -> {pick}  (GOF p={fits[pick]['pvalue']:.4f})")
-
-    # ---- the envelope: every family's pick (each passes the GOF) --------
-    envelope = list(chosen.values())
-    if not envelope:
+    if not chosen:
         raise SystemExit("no candidate passed the goodness-of-fit cut; "
                          "inspect the fits before lowering GOF_THRESHOLD")
+    return chosen, ftests, rejected
 
-    # ---- default member: lowest penalised NLL --------------------------
+
+def rank_picks(fits, chosen):
+    """The family picks by penalised NLL, NLL + NLL_PENALTY_PER_PAR * npar
+    (set as nll_pen on every fit): index 0 is the member Combine would
+    pick on the sideband, the source of the Asimov and the extrapolated
+    norm and the ratio's reference. Combine profiles over all of them."""
     for f in fits.values():
         f["nll_pen"] = f["nll"] + NLL_PENALTY_PER_PAR * f["npar"]
-    envelope = sorted(set(envelope), key=lambda n: fits[n]["nll_pen"])
+    picks = sorted(set(chosen.values()), key=lambda n: fits[n]["nll_pen"])
     print(f"\npenalised NLL = NLL + {NLL_PENALTY_PER_PAR:g} * npar")
-    for nm in envelope:
+    for nm in picks:
         print(f"  {nm:<11} {fits[nm]['nll_pen']:14.2f}  "
-              f"(+{fits[nm]['nll_pen'] - fits[envelope[0]]['nll_pen']:.2f})")
-    # the member Combine would pick on the sideband: pdfindex 0, the source
-    # of the Asimov and of the extrapolated norm, and the reference for the
-    # ratio panel. It is NOT 'the' background model: the whole envelope goes
-    # into the multipdf and Combine profiles over pdfindex.
-    best = envelope[0]
-    print(f"\nenvelope : {', '.join(envelope)}   (best fit: {best})")
+              f"(+{fits[nm]['nll_pen'] - fits[picks[0]]['nll_pen']:.2f})")
+    print(f"\nenvelope : {', '.join(picks)}   (best fit: {picks[0]})")
+    return picks
 
-    # ---- --single: one function instead of the envelope ----------------
-    picks = envelope                # every family's pick, best first
+
+def single_member(args, fits, failed, picks, gof_ok):
+    """--single: the one function used instead of the envelope."""
+    best = picks[0] if args.single == "best" else args.single
+    if best not in fits:
+        raise SystemExit(f"--single {best}: not fitted"
+                         + (f" (status {failed[best]['status']})"
+                            if best in failed else
+                            f"; fitted: {', '.join(fits)}"))
+    if not gof_ok(best):
+        raise SystemExit(f"--single {best}: GOF p = "
+                         f"{fits[best]['pvalue']:.4f} <= {GOF_THRESHOLD}")
+    if best not in picks:
+        print(f"  !! --single {best} is not a family pick "
+              f"({', '.join(picks)}): the single-function bias test "
+              f"did not fit with it")
+    print(f"single   : {best}   (--single; no envelope, the multipdf "
+          f"gets this one member)")
+    return best
+
+
+def main():
+    args = parse_args()
+    if args.candidates:
+        model_set = "candidates"
+    else:
+        model_set = ("run2" if args.all_run2 else "bias6") + (
+            "+extra" if args.extra_models else "")
+
+    style.setup_style()
+    if args.bins_per_gev:
+        config.BINS_PER_GEV = args.bins_per_gev
+    nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
+
+    # exactly bwsHrare's tag, double underscore and all
+    tag = f"{args.category}_{args.bin}_{args.year}"
+    label = f"{args.category} {args.bin or 'incl'} data"
+
+    print(f"category : {args.category}"
+          f"\nbin      : {args.bin or '(empty)'}"
+          f"\nyear     : {args.year}"
+          f"\ntag      : {tag}"
+          f"\nwindow   : {config.XLOW:g}-{config.XHIGH:g} GeV, {nbins} bins"
+          f"\nblinded  : {SR_LO:g}-{SR_HI:g} GeV"
+          f"\nsideband : {config.XLOW:g}-{SR_LO:g} + {SR_HI:g}-{config.XHIGH:g} GeV")
+
+    # ---- data ----------------------------------------------------------
+    h = load_data(args.category, args.bin, args.year, nbins)
+    x = pdefs.observable(args.category)
+    sb_range = setup_ranges(x)
+    data = ROOT.RooDataHist(f"datahist_{tag}", "data",
+                            ROOT.RooArgList(x), h)
+
+    sb_idx = sideband_bins(h)
+    n_sb = sum(h.GetBinContent(i) for i in sb_idx)
+    n_full = h.Integral(1, h.GetNbinsX())
+    print(f"\nevents   : {n_full:.0f} in the window, {n_sb:.0f} in the "
+          f"sideband ({100 * n_sb / n_full:.1f} %)")
+    print(f"sideband bins used for chi2: {len(sb_idx)} of {nbins}")
+
+    # ---- fits, F-test, envelope ----------------------------------------
+    mc_file, mc_core = load_mc_core(args, tag)
+    fits, failed = fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb,
+                           mc_core)
+
+    def gof_ok(nm):
+        return fits[nm]["pvalue"] > GOF_THRESHOLD
+    chosen, ftests, rejected = pick_families(fits, failed, gof_ok)
+    picks = rank_picks(fits, chosen)     # every family's pick, best first
+    best, envelope = picks[0], picks
     if args.single:
-        best = picks[0] if args.single == "best" else args.single
-        if best not in fits:
-            raise SystemExit(f"--single {best}: not fitted"
-                             + (f" (status {failed[best]['status']})"
-                                if best in failed else
-                                f"; fitted: {', '.join(fits)}"))
-        if not gof_ok(best):
-            raise SystemExit(f"--single {best}: GOF p = "
-                             f"{fits[best]['pvalue']:.4f} <= {GOF_THRESHOLD}")
-        if best not in picks:
-            print(f"  !! --single {best} is not a family pick "
-                  f"({', '.join(picks)}): the single-function bias test "
-                  f"did not fit with it")
+        best = single_member(args, fits, failed, picks, gof_ok)
         envelope = [best]
-        print(f"single   : {best}   (--single; no envelope, the multipdf "
-              f"gets this one member)")
 
     # ---- normalisation, extrapolated -----------------------------------
-    # The fit only saw the sideband, so the full-range yield is the
-    # observed sideband count divided by the fraction of the PDF that lies
-    # in the sideband. NOT the observed total, which would defeat the
-    # blinding, and not the sideband count, which would be too low.
+    # the sideband count over the fraction of the PDF in the sideband: not
+    # the observed total (unblinding) nor the sideband count (too low)
     f_sb = fits[best]["sb_fraction"]
     norm_val = full_yield(n_sb, fits[best])
     spread = [full_yield(n_sb, fits[nm]) for nm in picks
@@ -899,18 +828,16 @@ def main():
                   "norm and pdfindex")
 
     # ---- plots ---------------------------------------------------------
-    plotdir = os.path.join(args.plotdir, args.category)
-    outbase = os.path.join(plotdir, f"bkg_{tag}")
-    # with --single: the one used first (solid, the ratio's reference, in
-    # the colour of its line at 1), then the other family picks dashed
+    outbase = os.path.join(args.plotdir, args.category, f"bkg_{tag}")
+    # the one used first (solid, the ratio's reference), the other picks
+    # dashed
     plot_envelope(x, data, fits, [best] + [n for n in picks if n != best],
                   best, label, outbase,
                   args.year, sb_range, args.pdf, nbins, n_sb,
                   best_tag="used" if args.single else "best")
 
-    # ---- data, for makeWorkspaces.py -----------------------------------
-    # A plain TH1D, which every ROOT version reads; a RooDataHist written
-    # here would not be guaranteed to read back in the Combine container.
+    # ---- data, for makeWorkspaces.py: a plain TH1D, which every ROOT
+    # version reads (a RooDataHist might not, in the Combine container)
     os.makedirs(args.wsdir, exist_ok=True)
     datafile = os.path.join(args.wsdir, f"Bkg_{tag}_data.root")
     fout = ROOT.TFile(datafile, "RECREATE")
@@ -920,24 +847,18 @@ def main():
 
     # ---- json ----------------------------------------------------------
     rec = {
-        "provenance": {
-            "written_utc": datetime.now(timezone.utc)
-                           .isoformat(timespec="seconds"),
-            "git_commit": config.git_commit(),
-            "category": args.category, "bin": args.bin,
-            **bdtBins.selection_record(args.category, args.bin),
-            "year": args.year, "tag": tag,
-            "window": [config.XLOW, config.XHIGH], "n_bins": nbins,
-            "blind_region": [SR_LO, SR_HI],
-            "f_threshold": F_THRESHOLD, "gof_threshold": GOF_THRESHOLD,
-            "accepted_status": list(args.accept),
-            "nll_penalty_per_par": NLL_PENALTY_PER_PAR,
-            "bernstein_coefficients": pdefs.BERN_COEFFICIENTS,
-            "landau_width": pdefs.agnostic.S_FIXED,
-            "model_set": model_set,
-            "background_model": "single" if args.single else "envelope",
-            "observable": x.GetName(), "data_file": os.path.basename(datafile),
-        },
+        "provenance": config.provenance(
+            args.category, args.bin, args.year,
+            tag=tag, window=[config.XLOW, config.XHIGH], n_bins=nbins,
+            blind_region=[SR_LO, SR_HI],
+            f_threshold=F_THRESHOLD, gof_threshold=GOF_THRESHOLD,
+            accepted_status=list(args.accept),
+            nll_penalty_per_par=NLL_PENALTY_PER_PAR,
+            bernstein_coefficients=pdefs.BERN_COEFFICIENTS,
+            landau_width=pdefs.agnostic.S_FIXED,
+            model_set=model_set,
+            background_model="single" if args.single else "envelope",
+            observable=x.GetName(), data_file=os.path.basename(datafile)),
         "data": {"n_full": n_full, "n_sideband": n_sb,
                  "n_sideband_bins": len(sb_idx)},
         "candidates": {nm: {k: v for k, v in f.items()
@@ -951,7 +872,7 @@ def main():
         "family_picks": picks,
         "rejected_by_gof": rejected,
         "best": best,
-        # the frozen cores the mc* candidates were built on, so that
+        # the frozen cores of the mc* candidates, so that
         # makeWorkspaces.py rebuilds them without the MC
         "mc_core": {"file": mc_file, "cores": mc_core} if mc_core else None,
         "normalization": {"value": norm_val, "sideband_count": n_sb,
@@ -960,8 +881,7 @@ def main():
                           if len(spread) > 1 else None},
     }
     jf = os.path.join(args.wsdir, f"Bkg_{tag}_params.json")
-    with open(jf, "w") as fh:
-        json.dump(rec, fh, indent=2, sort_keys=True)
+    config.write_json(jf, rec)
     print(f"wrote {jf}")
     print(f"plots {outbase}_envelope.png")
     # the note's Table 6.13 over every bin fitted so far in this wsdir

@@ -44,16 +44,15 @@ import glob
 import json
 import os
 
+from . import config
+
 ORDERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                            "bkg_orders.json")
 
 
 def read(path=ORDERS_FILE):
     """{tag: entry} of the orders file, {} if there is none."""
-    if not os.path.isfile(path):
-        return {}
-    with open(path) as fh:
-        return json.load(fh)
+    return config.read_json(path) if os.path.isfile(path) else {}
 
 
 def write(entries, path=ORDERS_FILE):
@@ -78,22 +77,17 @@ def split_member(name):
 
 
 def short_name(pdf_name, tag):
-    """exp3_ggHcat_bdt1_Run3 -> exp3, as biasStudy.short_name"""
+    """bern3_ggHcat_incl_2024 -> bern3 (some members carry the tag without
+    the underscore, e.g. exp2ggHcat_incl_2024)."""
     return pdf_name.replace(f"_{tag}", "").replace(tag, "")
-
-
-def read_json(path):
-    with open(path) as fh:
-        return json.load(fh)
 
 
 def run_tags(run, bins=None):
     """[(tag, meta)] of the --mode single studies in a bias-study outdir"""
     out = []
     for path in sorted(glob.glob(os.path.join(run, "*_single", "meta.json"))):
-        meta = read_json(path)
-        tag = meta.get("tag") or os.path.basename(
-            os.path.dirname(path))[:-len("_single")]
+        meta = config.read_json(path)
+        tag = meta["tag"]
         if bins and not any(f"_{b}_" in f"_{tag}_" for b in bins):
             continue
         out.append((tag, meta))
@@ -109,7 +103,7 @@ def report_choice(run, tag):
         return None, None, None
     path = next((p for p in found if p.endswith("_r1p00_matrix.json")),
                 found[0])
-    m = read_json(path)
+    m = config.read_json(path)
     chosen = m.get("chosen")
     worst = ((m.get("functions") or {}).get(chosen) or {}).get(
         "max_abs_bias") if chosen else None
@@ -118,7 +112,7 @@ def report_choice(run, tag):
 
 def entry_from_run(run, tag, meta):
     """The tag's entry (without the choice) from a --mode single run"""
-    if meta.get("mode", "single") != "single":
+    if meta["mode"] != "single":
         raise SystemExit(f"{run}: {tag} is not a --mode single study")
     names = [short_name(n, tag) for n in meta["envelope"]]
     carddir = os.path.dirname(meta["card"])
@@ -127,8 +121,8 @@ def entry_from_run(run, tag, meta):
         raise SystemExit(f"{run}: no {bkg} (the cards the run used) to tell "
                          "the families of its functions")
     # family of each member, by the stem of the bin's F-test picks
-    fam_of_stem = {split_member(pick)[0]: fam
-                   for fam, pick in read_json(bkg)["family_choice"].items()}
+    picks = config.read_json(bkg)["family_choice"]
+    fam_of_stem = {split_member(pick)[0]: fam for fam, pick in picks.items()}
     order = {}
     for nm in names:
         stem, n = split_member(nm)

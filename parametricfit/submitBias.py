@@ -35,7 +35,6 @@ biasStudy.py inside the Combine container (--container).
 """
 
 import argparse
-import json
 import os
 import shlex
 import subprocess
@@ -50,12 +49,9 @@ BINDS = ["/work", "/ceph"]
 
 def members(carddir, tag, mode):
     """How many members the bin's multipdf has, from bkgFit.py's JSON"""
-    path = os.path.join(carddir, f"Bkg_{tag}_params.json")
-    if not os.path.isfile(path):
-        raise SystemExit(f"missing {path}; run bkgFit.py (and "
-                         "buildWorkspace.py) for this bin first")
-    with open(path) as fh:
-        rec = json.load(fh)
+    rec = config.read_json(os.path.join(carddir, f"Bkg_{tag}_params.json"),
+                           missing="run bkgFit.py (and buildWorkspace.py) "
+                                   "for this bin first")
     return len(rec["family_choice"] if mode == "single" else rec["envelope"])
 
 

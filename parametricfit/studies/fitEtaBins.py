@@ -2,43 +2,29 @@
 fitEtaBins.py -- double-sided Crystal Ball fits of HiggsCandCorrMass split by
 dimuon |eta| topology and by muon pT, for one signal production mode.
 
-Depends only on sigFit.py and prepareFits.py:
-  * sigFit.py supplies the shape, fit range, binning, the two-pass Minuit2
-    fit (`fit_one`, which writes the ratio/pull canvases) and the plot style,
-    so mu and sigma here are directly comparable with the signal workspaces.
-  * prepareFits.py supplies the file lookup and the year handling, so the
-    year may be a concrete era (12022, 22022, 12023, 22023, 2024) or a group
-    (2022 = 12022 + 22022, 2023 = 12023 + 22023, Run3). A group is fitted as
-    one combined sample, and every required snapshot must exist.
+The shape, fit range, binning and two-pass fit are fitlib.signal's (mu and
+sigma compare directly with the signal workspaces); the file lookup and
+years are prepareFits'. The year is an era (12022, 22022, 12023, 22023,
+2024) or a group (2022, 2023, Run3), fitted as one combined sample; every
+snapshot must exist.
 
 What it fits
 ------------
   inclusive   one reference fit over the whole sample
 
-  eta         dimuon |eta| topology: BB, BE, EE from ETA_EDGES =
-              [0, 1.4, 2.4]. Every unordered pair of regions is one
-              exclusive category, so the three partition the sample.
+  eta         dimuon |eta| topology BB, BE, EE from ETA_EDGES = [0, 1.4,
+              2.4]: each unordered pair of regions is one exclusive
+              category, so the three partition the sample.
 
-  mu2d_BB     within each eta topology, a 2D grid in the two muon momenta:
-  mu2d_BE     leading vs subleading pT, MU2D_WIDTH = 20 GeV cells from
-  mu2d_EE     MU2D_MIN = 20 to MU2D_MAX = 120 GeV plus an open cell above.
-              Each cell is fitted and the fitted sigma is drawn as the z
-              axis of a TH2, giving a map of the mass resolution over the
-              muon kinematics at fixed eta topology. mu and N_eff maps are
-              produced alongside, on z scales shared across the three
-              topologies so they can be compared directly.
+  mu2d_BB     in each eta topology, a map of the fitted sigma (and mu,
+  mu2d_BE     N_eff) over leading vs subleading muon pT: MU2D_WIDTH = 20 GeV
+  mu2d_EE     cells from MU2D_MIN = 20 to MU2D_MAX = 120 GeV plus an open
+              cell above, on z scales shared across the topologies. Only
+              the lower triangle (subleading <= leading) is fitted.
 
-The axes are LEADING and SUBLEADING pT rather than Muon1/Muon2, because the
-pair is unordered: a Muon1-vs-Muon2 map would be symmetric about the
-diagonal and half the fits redundant. Only the lower triangle is fitted.
-
-Map cells are fitted WITHOUT writing per-cell canvases -- there are ~21 per
-topology -- unless --cell-plots is given. Cells below --min-entries are
-left unfilled and drawn blank, so an unfitted cell cannot be mistaken for
-one with a small resolution.
-
-The binning is set by the ETA_EDGES and MU2D_* constants at the top of this
-file rather than by command-line options.
+Map cells get no ratio/pull canvases unless --cell-plots. Cells below
+--min-entries are left blank. The binning is set by the ETA_EDGES and MU2D_*
+constants, not by options.
 
 Usage
 -----
@@ -51,7 +37,6 @@ Usage
 import argparse
 from array import array
 import getpass
-import json
 import os
 from datetime import datetime, timezone
 
@@ -64,27 +49,9 @@ from fitlib.prepareFits import (ROOTFILES_DIR, SELMVA, SIGNAL_TAGS,
                          SIGNAL_YEAR_GROUPS, expand_year, get_signal_files,
                          normalize_year)
 
-ROOT.gROOT.SetBatch(True)
-ROOT.TH1.SetDefaultSumw2(True)
-
 TREE = "events"
 MASSBINS = int(round((XHIGH - XLOW) * BINS_PER_GEV))
 MASSCOL = "HiggsCandCorrMass"
-
-# overlay colours; the first is sigFit's fit colour
-PALETTE_RGB = [
-    style.FIT_COLOR_RGB,   # red
-    (31, 78, 158),      # blue
-    (34, 139, 34),      # green
-    (230, 159, 0),      # orange
-    (128, 64, 160),     # violet
-    (0, 158, 176),      # teal
-]
-
-# gap from the left edge of "CMS" to "Internal", in units of the CMS text
-# size ("CMS" in font 61 is ~2.2 wide). 600x420 pad -> 0.10 NDC, as in
-# sigFit; 600x600 canvas -> 0.144.
-CMS_EXTRA_OFFSET = 2.4
 
 # z-axis colour palette for the 2D resolution maps (any ROOT EColorPalette)
 MAP_PALETTE = ROOT.kCandy
@@ -94,14 +61,13 @@ OVERLAY_TEXT_SIZE = 0.026   # NDC; each entry is two lines of this
 OVERLAY_GAP = 0.03          # NDC between the tallest curve and the legend
 
 # ---------------------------------------------------------------------------
-# the splits. Edit here; they are deliberately not command-line options.
+# the splits (deliberately not command-line options)
 # ---------------------------------------------------------------------------
-# |eta| region edges -> regions -> every unordered pair is one category
+# |eta| region edges; every unordered pair of regions is one category
 ETA_EDGES = [0.0, 1.4, 2.4]
 
-# 2D map of the fitted resolution over the two muon momenta, one map per
-# |eta| topology. Cells are `MU2D_WIDTH` GeV wide in each muon, from
-# MU2D_MIN up to MU2D_MAX, plus one open bin above MU2D_MAX.
+# muon pT map cells: MU2D_WIDTH GeV from MU2D_MIN to MU2D_MAX, plus an open
+# cell above
 MU2D_MIN = 20.0
 MU2D_MAX = 120.0
 MU2D_WIDTH = 20.0
@@ -180,10 +146,9 @@ def _inside(col, edges, i):
 def eta_bins(edges=None):
     """Exclusive dimuon |eta| categories: BB, BE, EE.
 
-    Region i is edges[i] <= |eta| < edges[i+1]. Each unordered pair (i, j)
-    is one category; a mixed pair accepts either muon ordering, so every
-    event lands in exactly one category and the categories partition the
-    inclusive sample.
+    Region i is edges[i] <= |eta| < edges[i+1]; each unordered pair (i, j)
+    is one category, a mixed pair in either muon order, so the categories
+    partition the sample.
     """
     edges = list(ETA_EDGES if edges is None else edges)
     n = len(edges) - 1
@@ -228,12 +193,8 @@ def _cell_cut(col, edges, i):
 
 
 def mu2d_cells(eta_bin):
-    """Fit cells for the (leading, subleading) pT map inside one eta bin.
-
-    Only the lower triangle is generated: the subleading muon cannot be in
-    a higher pT cell than the leading one, so cells above the diagonal are
-    empty by construction and are not fitted.
-    """
+    """Fit cells for the (leading, subleading) pT map inside one eta bin;
+    the lower triangle only, the rest being empty by construction."""
     edges = mu2d_edges()
     n = len(edges)
     out = []
@@ -260,12 +221,8 @@ def mu2d_cells(eta_bin):
 
 
 def coverage_filters():
-    """Events some bin can accept, for the overflow report.
-
-    The muon pT map has an open top cell, so the only way to fall outside
-    is a muon below MU2D_MIN -- reported separately since the map, unlike
-    the eta categories, then does not add up to the inclusive fit.
-    """
+    """Events some bin can accept, for the overflow report (a muon below
+    MU2D_MIN is in no map cell)."""
     e0, e1 = ETA_EDGES[0], ETA_EDGES[-1]
     return {
         "eta": (f"absEta1 >= {e0} && absEta1 < {e1} && "
@@ -275,88 +232,18 @@ def coverage_filters():
 
 
 # ---------------------------------------------------------------------------
-# plotting (style from sigFit.py)
+# plotting
 # ---------------------------------------------------------------------------
 
-def color(i):
-    return ROOT.TColor.GetColor(*PALETTE_RGB[i % len(PALETTE_RGB)])
-
-
-def make_canvas(name):
-    """Single-pad canvas with sigFit's geometry."""
-    c = ROOT.TCanvas(name, "", style.CANVAS_W, style.CANVAS_H)
-    c.SetLeftMargin(style.PAD_LEFT_MARGIN)
-    c.SetRightMargin(style.PAD_RIGHT_MARGIN)
-    c.SetTopMargin(style.PAD_TOP_MARGIN)
-    c.SetBottomMargin(style.PAD_BOTTOM_MARGIN)
-    return c
-
-
-def cms_label(pad, year):
-    """style.cms_label, with the "Internal" offset scaled to this pad.
-
-    sigFit puts the extra text a fixed 0.10 NDC after "CMS", which suits its
-    600x420 upper pad. ROOT scales text by a pad's SHORTER side while NDC x
-    is a fraction of its width, so on the square canvases used here "CMS" is
-    wider in NDC and the two overlap. Text, sizes and luminosity still come
-    from sigFit.
-    """
-    pad.cd()
-    t = pad.GetTopMargin()
-    l = pad.GetLeftMargin()
-    r = pad.GetRightMargin()
-    y = 1 - t + 0.2 * t
-    cms_size = style.CMS_TEXT_SIZE_FRAC * t
-
-    latex = ROOT.TLatex()
-    latex.SetNDC()
-    latex.SetTextAngle(0)
-    latex.SetTextColor(ROOT.kBlack)
-
-    latex.SetTextFont(61)
-    latex.SetTextAlign(11)
-    latex.SetTextSize(cms_size)
-    latex.DrawLatex(l, y, style.CMS_TEXT)
-
-    if style.CMS_EXTRA_TEXT:
-        w_px = pad.GetWw() * pad.GetAbsWNDC()
-        h_px = pad.GetWh() * pad.GetAbsHNDC()
-        dx = (CMS_EXTRA_OFFSET * cms_size * min(w_px, h_px) / w_px
-              if w_px > 0 else 0.10)
-        latex.SetTextFont(52)
-        latex.SetTextSize(style.EXTRA_OVER_CMS_TEXT_SIZE * cms_size)
-        latex.DrawLatex(l + dx, y, style.CMS_EXTRA_TEXT)
-
-    lumi = config.get_lumi(year) if year else 0.0
-    if lumi <= 0:
-        print(f"warning: no luminosity found for year tag '{year}'")
-    latex.SetTextFont(42)
-    latex.SetTextAlign(31)
-    latex.SetTextSize(style.LUMI_TEXT_SIZE_FRAC * t)
-    if lumi > 0:
-        txt = "%.1f fb^{-1} (%.1f TeV)" % (lumi, style.SQRT_S_TEV)
-    else:
-        txt = "(%.1f TeV)" % style.SQRT_S_TEV
-    latex.DrawLatex(1 - r, y, txt)
-    return latex
-
-
 def save(c, out, save_pdf):
-    c.SaveAs(out + ".png")
-    if save_pdf:
-        c.SaveAs(out + ".pdf")
+    style.save(c, out, save_pdf)
     c.Close()
 
 
 def overlay_pdfs(x, fits, plotdir, year, group, save_pdf=False):
-    """Every bin's fitted PDF on one frame, each normalised to unity.
-
-    All PDFs are built on the same observable x; a PDF plotted on a frame of
-    a different variable would be drawn as a constant.
-
-    Layout: one legend band across the top of the frame, each entry giving
-    the bin on the first line and its mu, sigma on the second (two columns
-    above three bins). The y axis is raised so the curves end below it.
+    """Every bin's fitted PDF on one frame, each normalised to unity (all on
+    the same observable x). A legend band across the top, each entry the bin
+    and its mu, sigma (two columns above three bins), the curves below it.
     """
     legs = [f for f in fits if f.get("group") == group]
     if len(legs) < 2:
@@ -365,7 +252,7 @@ def overlay_pdfs(x, fits, plotdir, year, group, save_pdf=False):
     ymax = 0.0
     for i, f in enumerate(legs):
         f["pdf"].plotOn(frame, ROOT.RooFit.Name(f["tag"]),
-                        ROOT.RooFit.LineColor(color(i)),
+                        ROOT.RooFit.LineColor(style.color(i)),
                         ROOT.RooFit.LineWidth(style.DATA_LINE_WIDTH))
         curve = frame.findObject(f["tag"])
         if curve:
@@ -382,12 +269,8 @@ def overlay_pdfs(x, fits, plotdir, year, group, save_pdf=False):
     top = 1 - style.PAD_TOP_MARGIN - 0.02
     bottom = top - nrow * row_h
 
-    leg = ROOT.TLegend(left, bottom, right, top)
+    leg = style.legend(left, bottom, right, top, ts)
     leg.SetNColumns(ncol)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(ts)
     leg.SetMargin(0.08 * ncol)                  # line sample ~same NDC width
     for f in legs:
         curve = frame.findObject(f["tag"])
@@ -406,15 +289,15 @@ def overlay_pdfs(x, fits, plotdir, year, group, save_pdf=False):
     frame.GetYaxis().SetTitle("a.u.")
     frame.GetYaxis().SetTitleOffset(1.4)
 
-    c = make_canvas(f"c_overlay_{group}")
+    c = style.canvas(f"c_overlay_{group}")
     frame.Draw()
     leg.Draw()
-    cms_label(c, year)
+    style.cms_label(c, year, scaled=True)
     save(c, f"{plotdir}/overlay_{group}_{year}", save_pdf)
 
 
 def summary_graph(fits, plotdir, year, group, axis, save_pdf=False):
-    """mu and sigma vs category, the plot that actually answers the question."""
+    """mu and sigma vs category."""
     legs = [f for f in fits if f.get("group") == group]
     if len(legs) < 2:
         return
@@ -426,11 +309,9 @@ def summary_graph(fits, plotdir, year, group, axis, save_pdf=False):
         for i, f in enumerate(legs):
             g.SetPoint(i, i + 0.5, f[key])
             g.SetPointError(i, 0.0, f[key + "Err"])
-        g.SetMarkerStyle(style.DATA_MARKER_STYLE)
-        g.SetMarkerSize(style.DATA_MARKER_SIZE)
-        g.SetLineWidth(style.DATA_LINE_WIDTH)
+        style._style_lower_marker(g)
 
-        c = make_canvas(f"c_{key}_{group}")
+        c = style.canvas(f"c_{key}_{group}")
         # labelled frame: one bin per category
         lo_y = min(f[key] - f[key + "Err"] for f in legs)
         hi_y = max(f[key] + f[key + "Err"] for f in legs)
@@ -445,7 +326,7 @@ def summary_graph(fits, plotdir, year, group, axis, save_pdf=False):
         frame.GetYaxis().SetTitleOffset(1.5)
         frame.Draw()
         g.Draw("P SAME")
-        cms_label(c, year)
+        style.cms_label(c, year, scaled=True)
         save(c, f"{plotdir}/{key}_vs_{group}_{year}", save_pdf)
 
 
@@ -454,14 +335,8 @@ def summary_graph(fits, plotdir, year, group, axis, save_pdf=False):
 def resolution_map(cells, plotdir, year, eta_short, label, key, ytit,
                    zrange, save_pdf=False, fmt="4.2f"):
     """One 2D map: leading vs subleading muon pT, z = the fitted quantity.
-
-    Empty and skipped cells are left unfilled and drawn blank (the "0"
-    suffix on the COLZ option), so a cell with no fit cannot be mistaken
-    for one with a small value.
-
-    `zrange` is passed in and shared across the eta regions, otherwise each
-    map auto-scales to its own range and the three cannot be compared.
-    """
+    Unfitted cells are drawn blank ("COLZ0"); `zrange` is shared across the
+    eta regions so the maps compare."""
     edges = mu2d_edges()
     n = len(edges)
     # the open top cell is drawn one width wide; its upper edge is nominal
@@ -482,32 +357,20 @@ def resolution_map(cells, plotdir, year, eta_short, label, key, ytit,
         return
 
     h.SetTitle(f";{MU2D_LEAD_AXIS};{MU2D_SUB_AXIS};{ytit}")
-    h.GetZaxis().SetTitleOffset(1.25)
-    for ax in (h.GetXaxis(), h.GetYaxis(), h.GetZaxis()):
-        ax.SetTitleFont(43)
-        ax.SetLabelFont(43)
-        ax.SetTitleSize(24)
-        ax.SetLabelSize(20)
-    h.GetXaxis().SetTitleOffset(1.15)
-    h.GetYaxis().SetTitleOffset(1.45)
+    style.style_axes(h, 1.15, 1.45)
+    style._style_ratio_axis(h.GetZaxis(), 1.25)
     h.SetMinimum(zrange[0])
     h.SetMaximum(zrange[1])
     h.SetMarkerSize(1.3)
 
-    c1 = make_canvas(f"c_map_{key}_{eta_short}")
-    c1.SetRightMargin(0.17)
+    c1 = style.canvas(f"c_map_{key}_{eta_short}", right=0.17)
     ROOT.gStyle.SetPalette(MAP_PALETTE)
     ROOT.gStyle.SetPaintTextFormat(fmt)
     h.Draw("COLZ0 TEXT")
 
-    # Inside the frame, top-left: the CMS header occupies
-    # y = 1 - topMargin + 0.2*topMargin (0.936 by default), so anything
-    # above ~0.90 collides with it. The upper-left of the map is empty by
-    # construction (subleading <= leading), so the text has that space.
-    latex = ROOT.TLatex()
-    latex.SetNDC()
-    latex.SetTextFont(42)
-    latex.SetTextSize(0.032)
+    # top-left inside the frame, below the CMS header (~0.94): the map's
+    # upper-left is empty by construction
+    latex = style.latex(0.032)
     x0 = style.PAD_LEFT_MARGIN + 0.04
     latex.DrawLatex(x0, 0.86, f"{label}")
     latex.DrawLatex(x0, 0.81, f"|#eta| topology: {eta_short}")
@@ -516,7 +379,7 @@ def resolution_map(cells, plotdir, year, eta_short, label, key, ytit,
         latex.DrawLatex(x0, 0.76,
                         f"overflow bin: #geq {MU2D_MAX:g} GeV")
 
-    cms_label(c1, year)
+    style.cms_label(c1, year, scaled=True)
     save(c1, f"{plotdir}/{key}_map_{eta_short}_{year}", save_pdf)
 
 
@@ -551,31 +414,15 @@ def resolution_maps(fits, plotdir, year, label, save_pdf=False):
 
 
 def fit_cell(x, hist, tag, min_entries):
-    """Fit one map cell WITHOUT writing canvases.
-
-    signal.fit_one always draws the ratio and pull panels, which is right
-    for a handful of bins and wrong for ~21 map cells per eta region. This
-    does the same two-pass Minuit2 fit with the same pinned nuisances and
-    returns just the numbers.
-    """
+    """Fit one map cell as signal.fit_one does but without the canvases.
+    Returns the numbers, or None below min_entries."""
     norm = signal.range_integral(hist)
     n_eff = signal.effective_entries(hist)
     if hist.GetEntries() < min_entries or norm <= 0:
         return None
 
-    data = ROOT.RooDataHist(f"dh_{tag}", "data", ROOT.RooArgList(x), hist)
-    pdf, bundle = signal.make_signal_pdf(x, tag)
-    nom, nuis = bundle["nom"], bundle["nuis"]
-    for v in nuis.values():
-        v.setVal(0.0)
-        v.setConstant(True)
-
-    opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Strategy(2),
-            ROOT.RooFit.Save(True), ROOT.RooFit.Range("full"),
-            ROOT.RooFit.SumW2Error(True), ROOT.RooFit.PrintLevel(-1)]
-    pdf.fitTo(data, *opts)
-    res = pdf.fitTo(data, *opts)
-
+    data, pdf, bundle, res = signal.fit_shape(x, hist, tag)
+    nom = bundle["nom"]
     parked = [k for k, v in nom.items() if signal.near_bound(v)]
     ok = res.status() == 0 and res.covQual() == 3 and not parked
     return {"mu": nom["mu"].getVal(), "muErr": nom["mu"].getError(),
@@ -632,9 +479,8 @@ def main():
     # same sanity cut as prepareFits.getHisto
     df = df.Filter(f"!std::isnan({args.mass})", "valid mass")
 
-    # every output goes under <plotdir>/<category>/<year>/, and every fit tag
-    # carries the year too, so runs for different years cannot overwrite one
-    # another
+    # outputs go under <plotdir>/<category>/<year>/, and fit tags carry the
+    # year, so runs for different years cannot overwrite one another
     outdir = os.path.join(args.plotdir, args.category, year)
     os.makedirs(outdir, exist_ok=True)
 
@@ -680,8 +526,7 @@ def main():
         tag = f"{b['tag']}_{year}"
         booked.append({**b, "tag": tag, "h": histo(tag, b["filt"])})
 
-    # report what falls outside the edges instead of
-    # letting the bins silently not add up to the inclusive fit
+    # report what falls outside the edges
     n_all = df.Count()
     n_in = {k: df.Filter(v).Count() for k, v in coverage_filters().items()}
 
@@ -763,7 +608,9 @@ def main():
         for c, hh in booked_cells:
             h = hh.GetValue()
             h.SetDirectory(0)
-            if args.cell_plots:
+            if h.GetEntries() < args.min_entries:
+                out = None
+            elif args.cell_plots:
                 r = fit_one(x, h, f"{c['tag']}_{year}", c["label"], outdir,
                             freeze=False, year=year, save_pdf=args.pdf)
                 if r is None:
@@ -794,9 +641,7 @@ def main():
             keep_cells.append(out.pop("_keep", None))
             nok += 1
             map_fits.append({**c, **out})
-            # Same nested schema as the fit_one records, so the JSON is
-            # uniform and the final "which fits need checking" scan does
-            # not have to know where an entry came from.
+            # the fit_one record schema, so the JSON is uniform
             dump[c["tag"]] = {
                 "label": c["label"], "short": c["short"],
                 "group": c["group"], "filter": c["filt"],
@@ -830,8 +675,7 @@ def main():
         "groups": [g for g, _ in groups], "weight": weight,
         "fit_range": [XLOW, XHIGH], "n_bins": MASSBINS}, "fits": dump}
     jf = os.path.join(outdir, f"fitEtaBins_{args.sig}_{year}.json")
-    with open(jf, "w") as fh:
-        json.dump(out, fh, indent=2, sort_keys=True)
+    config.write_json(jf, out)
     print(f"\nwrote {jf}")
 
     bad = [t for t, r in dump.items() if not r["fit_quality"]["ok"]]

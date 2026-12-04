@@ -1,21 +1,17 @@
 """
-bdtBins.py -- the BDT-bin cuts of every category: SELMVA, and the check that
-a fit output was made with the cuts in force now.
+bdtBins.py -- the BDT-bin cuts of every category (SELMVA), and the check
+that a fit output was made with the cuts in force now. No ROOT here;
+prepareFits re-exports SELMVA and get_selection.
 
-No ROOT here. prepareFits re-exports SELMVA and get_selection.
+The cuts of a category are those of fitlib/bdt_bins.json (written by
+optimizeBins.py --apply; it replaces the category's whole entry) if it
+lists the category, else SELMVA_DEFAULT; SELMVA_SOURCE says which. The
+bins file is tracked in git: commit it with the change of cuts and rerun
+the chain.
 
-Where the cuts come from, per category:
-  1. fitlib/bdt_bins.json, if it has the category: the split that
-     optimizeBins.py --apply wrote, with how it was chosen. It replaces the
-     category's whole entry (a 3-bin split never keeps an old bdt3).
-  2. otherwise SELMVA_DEFAULT below.
-SELMVA_SOURCE says which, per category. The bins file is tracked in git:
-commit it with the change of cuts, and rerun the chain.
-
-Every fit writes provenance["selection"], the cut string of its bin (and
-"selection_source"). check_selection() compares such a record with the cut
-in force and stops on a mismatch, so files made with the old cuts are not
-combined with new ones by mistake.
+Every fit writes provenance["selection"] (and "selection_source");
+check_selection() stops if that differs from the cut in force, so files
+made with other cuts are never combined by mistake.
 """
 
 import json
@@ -24,9 +20,8 @@ import os
 BINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "bdt_bins.json")
 
-# BDT-bin selection thresholds, keyed by category then bin label; the
-# defaults when fitlib/bdt_bins.json does not list the category.
-# VLcat: 1 W->e; 2 Z->ee; 3 W->mu; 4 Z->mumu
+# {category: {bin: cut}} when fitlib/bdt_bins.json does not list the
+# category. VLcat: 1 W->e; 2 Z->ee; 3 W->mu; 4 Z->mumu
 SELMVA_DEFAULT = {
     "ggHcat":  {"bdt2":"discrMVA>=0.78", "bdt1":"discrMVA>=0.5 && discrMVA<0.78",
                 "bdt0":"discrMVA<0.5",   "incl":"true", "":"true"},
@@ -92,14 +87,9 @@ def selection_record(category, binMVA):
 
 def check_selection(prov, category, binMVA, what):
     """Stop if `what` (a fit output's provenance) was made with another cut
-    than the one in force. Files written before the cuts were recorded give
-    a warning only, since they cannot be checked."""
+    than the one in force."""
     cur = get_selection(category, binMVA or "")
     rec = prov.get("selection")
-    if rec is None:
-        print(f"warning: {what} does not record its BDT cut (made before "
-              f"the cuts were recorded); cannot check it against {cur!r}")
-        return
     if rec != cur:
         raise SystemExit(
             f"{what} was made with the cut {rec!r}, but {category} "

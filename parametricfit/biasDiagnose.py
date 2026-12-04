@@ -18,58 +18,48 @@ Per cell, one plot <plotdir>/<cat>/bias_diag_<tag>_<r>[_asimov]/
 <truth>__fit_<fit>.png with four panels:
 
   mass       the toy (points), the truth's background (red; the shape the
-             toy was generated from), the fit: S+B (blue) and its
+             toy was generated from), the S+B fit (blue) and its
              background (dashed blue), and the background-only fit of the
-             same function over the full range, r = 0 (orange)
-  residual   per bin, the toy minus the S+B fit (points), the fitted
-             background minus the truth's (blue line), and the injected
-             signal (grey): where the fitted background misses the truth
-             under the peak, mu_fit moves to make up for it
-  pulls      the Bias of every toy fit of the cell (combine's), with its
-             mean and median: a few huge pulls (mean >> median) are fits
-             gone wrong; a shifted peak is a real bias. Under them, the
-             chi2 p-values of those fits (biasStudy.py's gof_*.json): the
-             fraction above 0.01 and the median
+             same function, r = 0 (orange)
+  residual   per bin, the toy minus the S+B fit (points), the fitted minus
+             the truth's background (blue line) and the injected signal
+             (grey): where the fitted background misses the truth under
+             the peak, mu_fit makes up for it
+  pulls      the Bias of every combine toy fit of the cell, with its mean
+             and median (mean >> median: a few fits gone wrong; a shifted
+             peak: a real bias), and the chi2 p of those fits
+             (biasStudy.py's gof_*.json): the fraction above 0.01, the
+             median
   mu_fit     combine's mu_fit of every toy, on this fit's r range (mu_inj
-             +/- --r-width sigma_r, default 20; the RooFit fits here use
-             it), with how many combine fits sit at an edge of their own
-             range (the run's, +/- 30 sigma_r by default): those had their
-             minimum outside it, and their pull is meaningless
+             +/- --r-width sigma_r, default 20), and how many combine fits
+             sit at an edge of their own range (the run's, +/- 30 sigma_r
+             by default): their minimum is outside it, their pull
+             meaningless
 
-and the numbers: mu_fit of this fit, with its MINOS errors and the Bias
-they give (the error facing mu_inj), and of combine's fit of the same toy
-(they should agree; with combine's chi2 p for that toy), the integral of
-(fitted - truth background) and of the injected signal over 120-130 GeV,
-and the binned chi2 and p-value of both fits (toyGof.chi2_pvalue: the
-plot bins, --plot-bin-width, sparse ones merged as bkgFit.py merges its
-bins; ndf = merged bins - floating parameters, r among them only for
-S+B).
+and the numbers: mu_fit with its MINOS errors and the Bias they give (the
+error facing mu_inj), combine's mu_fit of the same toy (and its chi2 p),
+the integrals of (fitted - truth background) and of the injected signal
+over 120-130 GeV, and the binned chi2 and p of both fits
+(toyGof.chi2_pvalue in the --plot-bin-width bins, sparse ones merged;
+ndf = merged bins - floating parameters, r among them only for S+B).
 
-The fit here is a RooFit fit of the channel's S+B pdf, the index frozen to
-the fit function and the other functions' parameters frozen (as
-biasStudy.py does), MH and the constrained nuisances fixed at nominal:
-combine also profiles those, so mu_fit agrees with combine's only
-approximately.
+The fit is a RooFit fit of the channel's S+B pdf, the index frozen to the
+fit function and the others' parameters frozen (as biasStudy.py does), MH
+and the constrained nuisances fixed at nominal: combine also profiles
+those, so mu_fit agrees with combine's only approximately.
 
 --asimov fits the truth's Asimov (expected S+B at mu_inj, nuisances
-nominal) instead of a toy: the bias the shape difference alone gives,
-without the statistical scatter. It also prints the matrix of these
-expected Biases, (mu_fit - mu_inj) / sigma_mu, sigma_mu the MINOS error
-on the side facing mu_inj (the upper one if mu_fit < mu_inj, else the
-lower), as the toys' pulls take it from combine's fits: Hesse's symmetric
-error differs from it where the likelihood in mu is asymmetric (the Hesse
-Biases are printed too, and the Hesse error is used, with a warning, where
-MINOS finds no crossing on that side). Then the matrices of the chi2 p of
-the S+B and the background-only fits to the Asimov, each two ways: the
-template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of the
-Asimov's chi2, p > 1%; the Asimov's chi2 is the shapes' mismatch alone,
-with the data's errors), and the p a typical toy would get (p of chi2 +
-ndf, stricter; the toy fits agree with it). Every cell's numbers are
-written to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
-Its plots leave the Asimov's chi2 p out (the template p is ~1 for any
-shape the data cannot tell apart, however biased): they give only the
-chi2 p of combine's S+B fits to the toys, their median and the fraction
-above 1%; no B-only line, as combine fits no background-only toys.
+nominal) instead of a toy: the bias the shape difference alone gives. It
+prints the matrix of these expected Biases, sigma_mu the MINOS error
+facing mu_inj as in the toys' pulls (with Hesse's symmetric error for
+comparison, and as the fallback where MINOS finds no crossing), and the
+matrices of the chi2 p of the S+B and the background-only fits two ways:
+the template goodness of fit of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p of
+the Asimov's chi2, the shapes' mismatch alone; lenient) and the p a
+typical toy would get (p of chi2 + ndf; stricter, the toy fits agree
+with it). The numbers go to <outdir>/<tag>_single/diag_asimov_<tag>_<r>.json.
+Its plots show only the chi2 p of combine's S+B toy fits (the template p
+is ~1 for any shape the data cannot tell apart, however biased).
 """
 
 import argparse
@@ -80,11 +70,8 @@ import os
 import ROOT
 
 import biasStudy as bs
-from fitlib import style, toyGof
+from fitlib import config, style, toyGof
 from fitlib.gof import GOF_THRESHOLD
-
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
 
 WINDOW = (120.0, 130.0)     # the signal window the integrals are over
 NSUB = 20                   # grid points per plot bin for the curves
@@ -155,27 +142,13 @@ class Model:
 
 
 def load_model(t2w, tag):
-    f, w = bs.open_ws(t2w)
-    ROOT.SetOwnership(f, False)         # keep the workspace alive
-    multi = bs.find_multipdf(w, tag)
+    w, multi, x, add = bs.load_channel(t2w, tag)
     members = [multi.getPdf(i) for i in range(multi.getNumPdfs())]
-    obs = [v for v in (w.set("observables") or [])
-           if v.InheritsFrom("RooRealVar")]
-    if len(obs) != 1:
-        raise SystemExit(f"{t2w}: expected one observable, found "
-                         f"{[v.GetName() for v in obs]}")
-    x = obs[0]
-    model_s = w.pdf("model_s")
-    add = toyGof.find_add(model_s, multi) if model_s else None
-    if add is None:
-        raise SystemExit(f"{t2w}: no S+B RooAddPdf holding the multipdf "
-                         "found under model_s")
     terms = [(p, c, bool(p.dependsOn(multi)))
              for p, c in zip(add.pdfList(), add.coefList())]
     index = w.cat(f"pdfindex_{tag}")
     # constant, so the minimizer never sees it: ROOT 6.22's RooMinimizerFcn
-    # removes a floating category from its parameter list while iterating
-    # over it, which throws for some orders of the parameters
+    # can throw removing a floating category from its parameter list
     index.setConstant(True)
     fixed = sorted(bs.constrained_nuisances(w)) + ["MH"]
     names = [bs.short_name(p.GetName(), tag) for p in members]
@@ -297,17 +270,6 @@ def window_integral(xs, dens, step, lo=WINDOW[0], hi=WINDOW[1]):
 # what combine found for the cell
 # ---------------------------------------------------------------------------
 
-def cell_results(outdir, prefix, r_inj, rrange, requested):
-    """Combine's fits of the cell: (pulls, every toy's mu_fit, the dropped
-    toys {reason: count}, the fit files' rows {path: read_singles(path)})."""
-    files = sorted(glob.glob(os.path.join(outdir, f"fit_{prefix}_s*.root")))
-    rows = {path: bs.read_singles(path) for path in files}
-    pulls, _, _, drop = bs.pulls_of(rows, r_inj, rrange, requested)
-    mus = [t["best"] for toys in rows.values() for t in toys.values()
-           if "best" in t]
-    return pulls, mus, drop, rows
-
-
 def cell_gof(outdir, prefix):
     """The chi2 p-values of the cell's combine toy fits (biasStudy.py's
     gof_<fit stem>.json): {seed: {iToy: p}}, empty if there are none."""
@@ -315,21 +277,20 @@ def cell_gof(outdir, prefix):
     for path in sorted(glob.glob(os.path.join(outdir,
                                               f"gof_{prefix}_s*.json"))):
         seed = int(path[:-len(".json")].rsplit("_s", 1)[1])
-        toys = bs.read_json(path).get("toys", {})
+        toys = config.read_json(path).get("toys", {})
         out[seed] = {int(k): v[2] for k, v in toys.items()}
     return out
 
 
 def diag_rrange(meta, key, r_inj, width):
     """This script's r range: r_inj -/+ width * sigma_r, sigma_r the one
-    biasStudy.py found (its range is r_inj -/+ its width * sigma_r), the
-    lower edge kept at the run's if that was raised to the S+B >= 0 floor.
-    The run's own range if it was not made that way (--rrange, or no
-    usable sigma_r)."""
+    biasStudy.py found, the lower edge kept at the run's if that was
+    raised to the S+B >= 0 floor; the run's own range if it was not made
+    from sigma_r (--rrange, or the fallback)."""
     lo, hi = meta["rrange"][key]
-    run_width = (meta.get("r_width") or {}).get(key, 10.0)
-    if (meta.get("rrange_source") or {}).get(key) != "asimov":
+    if meta["rrange_source"][key] != "asimov":
         return [lo, hi], "the bias run's"
+    run_width = meta["r_width"][key]
     sig = (hi - r_inj) / run_width
     new_lo = r_inj - width * sig
     if lo > r_inj - run_width * sig + 1e-6 * sig:     # floored
@@ -337,11 +298,26 @@ def diag_rrange(meta, key, r_inj, width):
     return [new_lo, r_inj + width * sig], f"#pm{width:g} #sigma_{{r}}"
 
 
-def combine_mu(rows, outdir, prefix, seed, k):
-    """Combine's mu_fit of toy k of job `seed`, or None; rows as
-    cell_results returns them."""
-    path = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
-    return rows.get(path, {}).get(k, {}).get("best")
+def combine_cell(outdir, prefix, seed, rrange, ntoys, args):
+    """Combine's toy fits of the cell: (pulls, every toy's mu_fit, the
+    dropped toys {reason: count}, the cell's combine_* numbers)."""
+    files = sorted(glob.glob(os.path.join(outdir, f"fit_{prefix}_s*.root")))
+    rows = {path: bs.read_singles(path) for path in files}
+    pulls, _, _, drop = bs.pulls_of(rows, args.inject, rrange, ntoys)
+    mus = [t["best"] for toys in rows.values() for t in toys.values()
+           if "best" in t]
+    own = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
+    gof = cell_gof(outdir, prefix)
+    return pulls, mus, drop, {
+        "combine_mu": (None if args.asimov else
+                       rows.get(own, {}).get(args.toy, {}).get("best")),
+        "combine_mean_pull": sum(pulls) / len(pulls) if pulls else None,
+        "combine_median_pull": toyGof.median(pulls) if pulls else None,
+        "combine_toys": len(mus),
+        "combine_chi2_p": (None if args.asimov else
+                           gof.get(seed, {}).get(args.toy)),
+        "combine_gof": toyGof.summarize_p(
+            [p for toys in gof.values() for p in toys.values()])}
 
 
 # ---------------------------------------------------------------------------
@@ -352,18 +328,9 @@ def color(rgb):
     return ROOT.TColor.GetColor(*rgb)
 
 
-def ndc_latex(size):
-    """A TLatex in NDC, font 42, text size `size`."""
-    t = ROOT.TLatex()
-    t.SetNDC()
-    t.SetTextFont(42)
-    t.SetTextSize(size)
-    return t
-
-
 def label(pad, right):
     """CMS Internal on the left and `right` on the right, above the frame."""
-    t = ndc_latex(0.05)
+    t = style.latex(0.05)
     y = 1 - 0.75 * pad.GetTopMargin()
     t.DrawLatex(pad.GetLeftMargin(), y, "#bf{CMS} #it{Internal}")
     t.SetTextAlign(31)
@@ -441,11 +408,7 @@ def draw_cell(d, outbase, pdf):
     g_fsb = curve(d["dens_fit_sb"], FIT_RGB, 1, "g_fsb")
     g_fb = curve(d["dens_fit_b"], FIT_RGB, 2, "g_fb")
     h.Draw("E1 same")
-    leg = ROOT.TLegend(0.52, 0.62, 0.95, 0.89)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.042)
+    leg = style.legend(0.52, 0.62, 0.95, 0.89, 0.042)
     leg.AddEntry(h, d["data_label"], "pe")
     leg.AddEntry(g_tb, f"truth background: {d['truth']}", "l")
     leg.AddEntry(g_fsb, f"fit S+B: {d['fit']}", "l")
@@ -453,7 +416,7 @@ def draw_cell(d, outbase, pdf):
     leg.AddEntry(g_b0, f"B-only fit (#mu = 0): {d['fit']}", "l")
     leg.Draw()
     keep.append(leg)
-    lat = ndc_latex(0.036)
+    lat = style.latex(0.036)
     x0, y0 = 0.50, 0.57
     for k, line in enumerate(d["text"]):
         lat.DrawLatex(x0, y0 - 0.048 * k, line)
@@ -499,12 +462,8 @@ def draw_cell(d, outbase, pdf):
     zero.SetLineStyle(3)
     zero.Draw()
     res.Draw("E1 same")
-    leg2 = ROOT.TLegend(0.15, 0.78, 0.95, 0.96)
+    leg2 = style.legend(0.15, 0.78, 0.95, 0.96, 0.075)
     leg2.SetNColumns(3)
-    leg2.SetBorderSize(0)
-    leg2.SetFillStyle(0)
-    leg2.SetTextFont(42)
-    leg2.SetTextSize(0.075)
     leg2.AddEntry(res, "data - fit S+B", "pe")
     leg2.AddEntry(db, "fit B - truth B", "l")
     leg2.AddEntry(sig, f"signal, #mu = {d['r_inj']:g}", "f")
@@ -541,7 +500,7 @@ def draw_cell(d, outbase, pdf):
                      % (g["threshold"], 100 * g["frac_pass"], g["n"],
                         g["median_p"]) if g.get("n") else
                      "#chi^{2} p: none (no gof_*.json)")
-        t = ndc_latex(0.045)
+        t = style.latex(0.045)
         for k, line in enumerate(lines):
             t.DrawLatex(0.20, 0.85 - 0.06 * k, line)
         keep.append(t)
@@ -572,13 +531,13 @@ def draw_cell(d, outbase, pdf):
     clo, chi = d["rrange"]
     edge = bs.EDGE_FRAC * (chi - clo)
     at_edge = sum(1 for v in d["mus"] if v < clo + edge or v > chi - edge)
-    t = ndc_latex(0.045)
+    t = style.latex(0.045)
     t.DrawLatex(0.20, 0.85, f"this fit and the axis: [{lo:.3g}, {hi:.3g}] "
                             f"({d['rnote']})")
     t.DrawLatex(0.20, 0.79, f"combine: [{clo:.3g}, {chi:.3g}], at an edge "
                             f"{at_edge} / {len(d['mus'])}")
     lines = [f"#mu_{{inj}} = {d['r_inj']:g} (red)"
-             + (", median #mu_{fit} = %.3g" % bs.median(d["mus"])
+             + (", median #mu_{fit} = %.3g" % toyGof.median(d["mus"])
                 if d["mus"] else "")]
     if outside:
         lines.append(f"off the axis (in the end bins): {outside}")
@@ -587,7 +546,7 @@ def draw_cell(d, outbase, pdf):
     keep += [hm, l_inj, t]
 
     c.cd()
-    bs.save(c, outbase, pdf)
+    style.save(c, outbase, pdf)
     return at_edge
 
 
@@ -595,24 +554,126 @@ def draw_cell(d, outbase, pdf):
 # main
 # ---------------------------------------------------------------------------
 
+def fit_cell(model, data, h, i, j, xs, step, drange, r_inj):
+    """The background-only and the S+B fit of function j to data: (the
+    cell's fit numbers, the S+B, its background and the B-only densities
+    on the grid)."""
+    # background only, over the full range (r = 0): the chi2 counts the
+    # free parameters, r not among them
+    model.reset()
+    model.select(j)
+    b0_status, b0_npar = fit_bonly(model, data)
+    fit_b0 = model.density(xs)
+    b0_chi2, b0_ndf, b0_p = toyGof.chi2_pvalue(
+        h, per_bin(fit_b0, NSUB, step), b0_npar)
+    model.reset()
+    model.select(j)
+    model.r.setRange(*drange)
+    model.r.setVal(r_inj)
+    status, mu, err, (lo_e, hi_e) = fit(model, data, minos=True)
+    # sigma_mu: the MINOS error facing mu_inj, as the toys' pulls take it
+    sig, side = side_error(mu, r_inj, (lo_e, hi_e), drange)
+    sig_src = "minos_" + side
+    if sig is None:
+        sig, sig_src = err, "hesse"
+        print(f"  !! {model.names[i]} <- {model.names[j]}: no MINOS crossing "
+              f"on the {side} side; the Bias uses the Hesse error")
+    fit_sb = model.density(xs)
+    fit_b = model.density(xs, True)
+    # toyGof's chi2 in the plot bins: r and the free parameters counted
+    # (MH and the constrained nuisances are fixed here)
+    chi2, ndf, pval = toyGof.chi2_pvalue(h, per_bin(fit_sb, NSUB, step),
+                                         free_params(model))
+    c = {"mu": mu, "mu_err": err, "mu_err_lo": lo_e, "mu_err_hi": hi_e,
+         "sigma_mu": sig, "sigma_mu_from": sig_src, "status": status,
+         "bias": (mu - r_inj) / sig if sig > 0 else float("nan"),
+         "bias_hesse": (mu - r_inj) / err if err > 0 else float("nan"),
+         "chi2": chi2, "ndf": ndf, "pvalue": pval,
+         "bonly_status": b0_status, "bonly_chi2": b0_chi2,
+         "bonly_ndf": b0_ndf, "bonly_pvalue": b0_p,
+         "pvalue_typical": typical_p(chi2, ndf),
+         "bonly_pvalue_typical": typical_p(b0_chi2, b0_ndf)}
+    return c, fit_sb, fit_b, fit_b0
+
+
+def cell_text(c, asimov):
+    """The lines of numbers on the mass panel, from the cell's numbers."""
+    win = "%g-%g GeV" % WINDOW
+    mu, lo_e, hi_e = c["mu"], c["mu_err_lo"], c["mu_err_hi"]
+    mu_line = ("#mu_{fit} = %.3f^{%+.3f}_{%+.3f}" % (mu, hi_e, lo_e)
+               if lo_e is not None and hi_e is not None else
+               "#mu_{fit} = %.3f #pm %.3f (Hesse)" % (mu, c["mu_err"]))
+    cmu, cp, g = c["combine_mu"], c["combine_chi2_p"], c["combine_gof"]
+    if asimov:
+        # only the S+B fits to the toys: not the Asimov's own chi2 p (~1
+        # for any shape the data cannot tell apart), and no B-only line
+        # (combine fits no B-only toys)
+        gof_lines = [
+            "S+B: #chi^{2} p %.2g (toy median), %.0f%% > %g"
+            % (g["median_p"], 100 * g["frac_pass"], g["threshold"])
+            if g.get("n") else "S+B: #chi^{2} p of the toys: no toy fits"]
+    else:
+        b0_flag = ("" if c["bonly_status"] == 0
+                   else f" (status {c['bonly_status']})")
+        gof_lines = [
+            "S+B: #chi^{2} / ndf = %.0f / %d, p = %.2g" % (
+                c["chi2"], max(c["ndf"], 1), c["pvalue"]),
+            "B only: #chi^{2} / ndf = %.0f / %d, p = %.2g%s" % (
+                c["bonly_chi2"], max(c["bonly_ndf"], 1), c["bonly_pvalue"],
+                b0_flag)]
+    text = [
+        mu_line + ", Bias %+.2f (status %d)" % (c["bias"], c["status"]),
+        ("" if cmu is None else
+         "combine, same toy: #mu_{fit} = %.3f" % cmu
+         + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
+        "B_{fit} - B_{truth} in %s: %+.0f events" % (win, c["delta_b_window"]),
+        "S(#mu_{inj}) in %s: %.0f events" % (win, c["s_window"]),
+    ] + gof_lines
+    return [t for t in text if t]
+
+
+def fmt_p(p):
+    """A p-value for the printout; "-" when there is none (ndf <= 0)."""
+    return "-" if p is None else f"{p:.2g}"
+
+
+def cell_line(truth, fitname, c, asimov):
+    """The cell's line of the printout."""
+    p_sb, p_b0 = ((c["pvalue_typical"], c["bonly_pvalue_typical"]) if asimov
+                  else (c["pvalue"], c["bonly_pvalue"]))
+    cmu, g = c["combine_mu"], c["combine_gof"]
+    return (f"  {truth:>10} <- {fitname:<10} mu {c['mu']:+8.3f} +- "
+            f"{c['sigma_mu']:6.3f} ({c['sigma_mu_from']}; "
+            f"Hesse {c['mu_err']:.3f})  Bias {c['bias']:+6.2f}"
+            + ("" if cmu is None else f" (combine {cmu:+8.3f})")
+            + f"  dB(window) {c['delta_b_window']:+9.0f}"
+              f"  S {c['s_window']:7.0f}"
+            + f"  p{' (typical toy)' if asimov else ''} "
+              f"S+B {fmt_p(p_sb)} B-only {fmt_p(p_b0)}"
+            + "  combine pulls: mean "
+            + ("%+7.2f median %+6.2f" % (c["combine_mean_pull"],
+                                         c["combine_median_pull"])
+               if c["combine_mean_pull"] is not None else "   -")
+            + f"  at r edge {c['combine_at_r_edge']}/{c['combine_toys']}"
+            + ("  combine p>%g: %.0f%%" % (g["threshold"],
+                                           100 * g["frac_pass"])
+               if g.get("n") else ""))
+
+
 def diagnose_tag(tag, args):
-    outdir = os.path.abspath(os.path.join(args.outdir, tag + "_single"))
-    meta_path = os.path.join(outdir, "meta.json")
-    if not os.path.isfile(meta_path):
-        print(f"\n=== {tag} === no {meta_path}; run biasStudy.py "
-              "--mode single first")
+    outdir = bs.tag_outdir(tag, args)
+    meta = bs.load_meta(outdir, tag, "run biasStudy.py --mode single first")
+    if meta is None:
         return None
-    meta = bs.read_json(meta_path)
     key = bs.rlabel(args.inject)
-    if key not in meta.get("rrange", {}):
+    if key not in meta["rrange"]:
         print(f"\n=== {tag} === no toys at r = {args.inject:g}")
         return None
     rrange = meta["rrange"][key]            # the combine fits'
     drange, rnote = diag_rrange(meta, key, args.inject, args.r_width)
     model = load_model(meta["workspace"], tag)
     names = model.names
-    fits = [j for j in meta.get("fits", range(len(names)))
-            if not args.fit or names[j] in args.fit]
+    fits = [j for j in meta["fits"] if not args.fit or names[j] in args.fit]
     truths = [i for i in range(len(names))
               if not args.truth or names[i] in args.truth]
     x = model.x
@@ -657,86 +718,15 @@ def diagnose_tag(tag, args):
         h = toyGof.binned(data, x, edges, f"h_data_{i}")
         for j in fits:
             fitname = names[j]
-            prefix = f"gen{i}_fit{j}_{key}"
-            # background only, over the full range (r = 0): the chi2
-            # counts the free parameters, r not among them
-            model.reset()
-            model.select(j)
-            b0_status, b0_npar = fit_bonly(model, data)
-            fit_b0 = model.density(xs)
-            b0_chi2, b0_ndf, b0_p = toyGof.chi2_pvalue(
-                h, per_bin(fit_b0, NSUB, step), b0_npar)
-            # S+B
-            model.reset()
-            model.select(j)
-            model.r.setRange(*drange)
-            model.r.setVal(args.inject)
-            status, mu, err, merr = fit(model, data, minos=True)
-            # the Bias's sigma_mu: the MINOS error facing mu_inj, as the
-            # toys' pulls take it (Hesse only if MINOS found no crossing)
-            sig, side = side_error(mu, args.inject, merr, drange)
-            sig_src = "minos_" + side
-            if sig is None:
-                sig, sig_src = err, "hesse"
-                print(f"  !! {names[i]} <- {fitname}: no MINOS crossing on "
-                      f"the {side} side; the Bias uses the Hesse error")
-            fit_sb = model.density(xs)
-            fit_b = model.density(xs, True)
-            db_win = (window_integral(xs, fit_b, step)
-                      - window_integral(xs, truth_b, step))
-            pulls, mus, drop, rows = cell_results(
-                outdir, prefix, args.inject, rrange, meta.get("ntoys", {}))
-            cmu = None if args.asimov else combine_mu(rows, outdir, prefix,
-                                                       seed, args.toy)
-            pull_mean = sum(pulls) / len(pulls) if pulls else None
-            pull_median = bs.median(pulls) if pulls else None
-            gof = cell_gof(outdir, prefix)
-            gof_all = toyGof.summarize_p(
-                [p for toys in gof.values() for p in toys.values()])
-            cp = (None if args.asimov else
-                  gof.get(seed, {}).get(args.toy))
-            fsb_bins = per_bin(fit_sb, NSUB, step)
-            # the chi2 of biasStudy.py's toy goodness of fit (toyGof),
-            # here in the plot bins: sparse bins merged as bkgFit.py does,
-            # the free parameters and r counted (MH and the constrained
-            # nuisances are fixed here)
-            chi2, ndf, pval = toyGof.chi2_pvalue(h, fsb_bins,
-                                                 free_params(model))
-            pt_sb, pt_b0 = typical_p(chi2, ndf), typical_p(b0_chi2, b0_ndf)
-            exp_bias = (mu - args.inject) / sig if sig > 0 else float("nan")
-            win = "%g-%g GeV" % WINDOW
-            b0_flag = "" if b0_status == 0 else f" (status {b0_status})"
-            if args.asimov:
-                # only the S+B fits to the toys: not the Asimov's own chi2
-                # p (the template p, ~1 for any shape the data cannot tell
-                # apart), and no B-only line (combine fits no B-only toys)
-                p_sb, p_b0 = pt_sb, pt_b0
-                gof_lines = [
-                    "S+B: #chi^{2} p %.2g (toy median), %.0f%% > %g"
-                    % (gof_all["median_p"], 100 * gof_all["frac_pass"],
-                       gof_all["threshold"])
-                    if gof_all.get("n") else
-                    "S+B: #chi^{2} p of the toys: no toy fits"]
-            else:
-                p_sb, p_b0 = pval, b0_p
-                gof_lines = [
-                    "S+B: #chi^{2} / ndf = %.0f / %d, p = %.2g" % (
-                        chi2, max(ndf, 1), pval),
-                    "B only: #chi^{2} / ndf = %.0f / %d, p = %.2g%s" % (
-                        b0_chi2, max(b0_ndf, 1), b0_p, b0_flag)]
-            lo_e, hi_e = merr
-            mu_line = ("#mu_{fit} = %.3f^{%+.3f}_{%+.3f}" % (mu, hi_e, lo_e)
-                       if lo_e is not None and hi_e is not None else
-                       "#mu_{fit} = %.3f #pm %.3f (Hesse)" % (mu, err))
-            text = [
-                mu_line + ", Bias %+.2f (status %d)" % (exp_bias, status),
-                ("" if cmu is None else
-                 "combine, same toy: #mu_{fit} = %.3f" % cmu
-                 + ("" if cp is None else ", #chi^{2} p = %.2g" % cp)),
-                "B_{fit} - B_{truth} in %s: %+.0f events" % (win, db_win),
-                "S(#mu_{inj}) in %s: %.0f events" % (win, s_win),
-            ] + gof_lines
-            text = [t for t in text if t]
+            c, fit_sb, fit_b, fit_b0 = fit_cell(model, data, h, i, j, xs,
+                                                step, drange, args.inject)
+            c["delta_b_window"] = (window_integral(xs, fit_b, step)
+                                   - window_integral(xs, truth_b, step))
+            c["s_window"] = s_win
+            pulls, mus, drop, combine = combine_cell(
+                outdir, f"gen{i}_fit{j}_{key}", seed, rrange, meta["ntoys"],
+                args)
+            c.update(combine)
             d = {"edges": edges, "xs": xs,
                  "data": h.Clone(f"h_{i}_{j}"), "data_label": data_label,
                  "truth": truth, "fit": fitname, "r_inj": args.inject,
@@ -744,75 +734,41 @@ def diagnose_tag(tag, args):
                  "dens_fit_b": fit_b, "dens_fit_b0": fit_b0,
                  "truth_b": per_bin(truth_b, NSUB, step),
                  "truth_s": per_bin(truth_s, NSUB, step),
-                 "fit_b": per_bin(fit_b, NSUB, step), "fit_sb": fsb_bins,
-                 "pulls": pulls, "pull_mean": pull_mean,
-                 "pull_median": pull_median, "mus": mus, "drop": drop,
-                 "gof": gof_all,
+                 "fit_b": per_bin(fit_b, NSUB, step),
+                 "fit_sb": per_bin(fit_sb, NSUB, step),
+                 "pulls": pulls, "pull_mean": c["combine_mean_pull"],
+                 "pull_median": c["combine_median_pull"], "mus": mus,
+                 "drop": drop, "gof": c["combine_gof"],
                  "rrange": rrange, "rplot": drange, "rnote": rnote,
-                 "text": text,
+                 "text": cell_text(c, args.asimov),
                  "header": f"{tag}, #mu_{{inj}} = {args.inject:g}"}
-            at_edge = draw_cell(d, os.path.join(
+            c["combine_at_r_edge"] = draw_cell(d, os.path.join(
                 plotdir, f"{truth}__fit_{fitname}"), args.pdf)
-            table.setdefault(fitname, {})[truth] = {
-                "mu": mu, "mu_err": err, "mu_err_lo": lo_e,
-                "mu_err_hi": hi_e, "sigma_mu": sig, "sigma_mu_from": sig_src,
-                "status": status, "bias": exp_bias,
-                "bias_hesse": ((mu - args.inject) / err if err > 0
-                               else float("nan")),
-                "delta_b_window": db_win,
-                "s_window": s_win, "combine_mu": cmu,
-                "chi2": chi2, "ndf": ndf, "pvalue": pval,
-                "bonly_status": b0_status, "bonly_chi2": b0_chi2,
-                "bonly_ndf": b0_ndf, "bonly_pvalue": b0_p,
-                "pvalue_typical": pt_sb, "bonly_pvalue_typical": pt_b0,
-                "combine_mean_pull": pull_mean,
-                "combine_median_pull": pull_median,
-                "combine_at_r_edge": at_edge, "combine_toys": len(mus),
-                "combine_chi2_p": cp, "combine_gof": gof_all}
-            print(f"  {truth:>10} <- {fitname:<10} mu {mu:+8.3f} +- "
-                  f"{sig:6.3f} ({sig_src}; Hesse {err:.3f})"
-                  f"  Bias {exp_bias:+6.2f}"
-                  + ("" if cmu is None else f" (combine {cmu:+8.3f})")
-                  + f"  dB(window) {db_win:+9.0f}  S {s_win:7.0f}"
-                  + f"  p{' (typical toy)' if args.asimov else ''} "
-                    f"S+B {p_sb:.2g} B-only {p_b0:.2g}"
-                  + f"  combine pulls: mean "
-                  + ("%+7.2f median %+6.2f" % (pull_mean, pull_median)
-                     if pulls else "   -")
-                  + f"  at r edge {at_edge}/{len(mus)}"
-                  + ("  combine p>%g: %.0f%%" % (gof_all["threshold"],
-                                                100 * gof_all["frac_pass"])
-                     if gof_all.get("n") else ""))
+            table.setdefault(fitname, {})[truth] = c
+            print(cell_line(truth, fitname, c, args.asimov))
     if args.asimov and table:
         print_expected(table, names, truths, args.threshold)
-        bs.write_json(os.path.join(outdir, f"diag_asimov_{tag}_{key}.json"),
-                      {"tag": tag, "r_inj": args.inject, "r_range": rrange,
-                       "r_range_here": drange,
-                       "fixed_at_nominal": model.fixed, "cells": table})
+        config.write_json(
+            os.path.join(outdir, f"diag_asimov_{tag}_{key}.json"),
+            {"tag": tag, "r_inj": args.inject, "r_range": rrange,
+             "r_range_here": drange, "fixed_at_nominal": model.fixed,
+             "cells": table})
     return table
 
 
 def typical_p(chi2, ndf):
-    """The chi2 p a typical toy would get, from the chi2 of a fit to the
-    Asimov: the Asimov's chi2 is the shapes' mismatch alone (the
-    noncentrality), and a toy adds its Poisson scatter, ndf on average, so
-    p(chi2 + ndf; ndf). Stricter than the p of the Asimov chi2 itself, and
-    the one the toy fits agree with."""
+    """The chi2 p a typical toy would get from the chi2 of a fit to the
+    Asimov (the shapes' mismatch alone): a toy adds its Poisson scatter,
+    ndf on average, so p(chi2 + ndf; ndf)."""
     if chi2 is None or ndf is None or ndf <= 0:
         return None
     return ROOT.TMath.Prob(chi2 + ndf, ndf)
 
 
 def print_expected(table, names, truths, threshold):
-    """The Asimov matrices, per fit and truth: (mu_fit - mu_inj) / sigma_mu,
-    and for the S+B and the background-only fit to the Asimov two chi2 p:
-
-      template     p of the Asimov's own chi2: the goodness of fit to the
-                   template of ATL-PHYS-PUB-2020-028, Sec. 3.3.3 (p > 1%).
-                   The Asimov has the data's event count and no scatter,
-                   so its chi2 (the data's sqrt(N) errors) is the shapes'
-                   mismatch alone; lenient (passes chi2 < ~58 at 36 ndf)
-      typical toy  typical_p: what a toy of the data's size would get"""
+    """The --asimov matrices, per fit and truth: the expected Bias (MINOS
+    and Hesse), and the template and typical-toy chi2 p of the S+B and the
+    background-only fit."""
     cols = [names[i] for i in truths]
 
     def matrix(title, key, fmt, bad):
@@ -884,6 +840,7 @@ def main():
                     help="GeV per plot bin (default 1)")
     ap.add_argument("--threshold", type=float, default=bs.PULL_THRESHOLD)
     ap.add_argument("--pdf", action="store_true")
+    ap.set_defaults(mode="single")          # for bs.tag_outdir
     args = ap.parse_args()
     for b in args.bins:
         diagnose_tag(f"{args.category}_{b}_{args.year}", args)

@@ -1,55 +1,42 @@
 """
 mcCoreFit.py -- fit the frozen background cores to the Drell-Yan MC.
 
-For each BDT bin, the weighted Drell-Yan MC (BKG_DY_TAGS in
-fitlib/prepareFits.py: QCD DY, plus EWK Z in VBF) is fitted over the full
-window, unblinded since it holds no signal, with three smooth shapes
-(fitlib/mcCore.py):
+Per BDT bin, the weighted DY MC (BKG_DY_TAGS in fitlib/prepareFits.py: QCD
+DY, plus EWK Z in VBF) is fitted over the full window (no signal, so
+unblinded) with three shapes (fitlib/mcCore.py):
 
     mcexp   2Exp
     mcpow   2Pow
     mcdy    LO DY core x (1 + Cheb3)
 
-Their fitted values are written as numbers into the mcexp<n> / mcpow<n> /
-mcdy<n> background candidates, which bkgFit.py then fits on data with only
-the correction exp(a1*T1 + ... + an*Tn) floating. This is the flashgg ggH
-approach (Background/test/fitDYshapes.cpp); only the SHAPE of the MC is
-used, never its normalisation.
+Their values are frozen into the mcexp<n> / mcpow<n> / mcdy<n> candidates,
+which bkgFit.py fits on data with only the correction exp(a1*T1 + ... +
+an*Tn) floating, as flashgg's ggH (Background/test/fitDYshapes.cpp): only
+the MC's SHAPE is used. A core is frozen only if its fit converged (status
+1 kept: only the central values are used) and it passes the chi2 test
+against the MC (bins merged to ~9 effective entries, fitlib/gof.py) at
+p > --gof-pmin; too little MC for a degree of freedom fails. A core left
+out has no candidates in bkgFit.py.
 
-Outputs, in WS_<year>/ unless --wsdir:
-
-    MCcore_<tag>.json   frozen core values, fit quality, MC provenance
-
-and a plot per bin in --plotdir. A core is frozen only if
-
-  * its fit converged (status 1, a forced-positive covariance, is kept:
-    only the central values are frozen), and
-  * it passes a goodness-of-fit test against the MC: chi2 with bins merged
-    to ~9 effective entries each (fitlib/gof.py), p > --gof-pmin (0.01,
-    as bkgFit.py on data). Too little MC to leave a degree of freedom
-    fails too, so a bin with sparse MC simply gets no MC cores.
-
-A core left out has no candidates in bkgFit.py.
+Writes <wsdir>/MCcore_<tag>.json (frozen values, fit quality, MC
+provenance; default wsdir WS_<year>) and a plot per bin in --plotdir.
 
 Usage (conda, ROOT >= 6.28), before bkgFit.py:
 
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --all-bkg-mc
 
-By default tt, tW and VV are left to the data-side correction.
---all-bkg-mc fits the total background MC instead (BKG_MC_TAGS), as
-flashgg does; it writes the same MCcore_<tag>.json, which records which.
+--all-bkg-mc fits the total background MC (BKG_MC_TAGS, with tt, tW, VV)
+instead, as flashgg does; the JSON records which.
 """
 
 import argparse
-import json
 import os
 import random
-from datetime import datetime, timezone
 
 import ROOT
 
-from fitlib import bdtBins, config, dyCore, mcCore, style
+from fitlib import config, dyCore, mcCore, style
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
 
@@ -71,13 +58,9 @@ def rank(fit):
 
 def fit_core(x, data, model, tag, tries, rng):
     """Fit one core to the MC; retry from random starts until status 0.
-
-    Status 1 (Minuit forced the covariance positive definite) is kept if no
-    try does better: the 2Exp and 2Pow components can be near-degenerate,
-    which spoils the errors but not the minimum, and only the central
-    values are frozen. Returns a dict with the values (and the live pdf,
-    for the plot).
-    """
+    Status 1 is kept if no try does better (near-degenerate 2Exp / 2Pow
+    components spoil the errors, not the minimum). Returns a dict with the
+    values and the live pdf, for the plot."""
     pdf, pars = mcCore.make_fit_pdf(x, model, tag)
     _, starts, ranges = mcCore.CORES[model]
     opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Save(True),
@@ -110,15 +93,10 @@ def fit_core(x, data, model, tag, tries, rng):
 
 
 def gof_vs_mc(x, h, pdf, npar):
-    """Goodness of fit of a core to the MC it was fitted to.
-
-    Pearson chi2 with the MC's own sum-w^2 errors, after merging
-    neighbouring bins until each has content/sqrt(sum w^2) >= 3, i.e.
-    about 9 effective entries (fitlib/gof.py, as bkgFit.py on data). The
-    expectation is normalised to the MC total, so ndf = bins - 1 - npar.
-    A bin too sparse to leave any degree of freedom gets p = 0: a core
-    that cannot be tested is not frozen.
-    """
+    """chi2 of a core against the MC it was fitted to (fitlib/gof.py, sum
+    w^2 errors, bins merged to ~9 effective entries). The expectation is
+    normalised to the MC total, so ndf = bins - 1 - npar; no degree of
+    freedom left gives p = 0."""
     total = h.Integral(1, h.GetNbinsX())
     h_pdf = pdf_histogram(x, h, pdf, total, f"hpdf_{pdf.GetName()}")
     return chi2_test(h, h_pdf, 0.0, 0.0, 1 + npar)
@@ -190,11 +168,8 @@ def plot_cores(x, data, h, fits, label, what, year, outbase, pdf_too):
     data.plotOn(fr, ROOT.RooFit.Name("mc"),
                 ROOT.RooFit.DataError(ROOT.RooAbsData.SumW2),
                 ROOT.RooFit.Binning(nplot), ROOT.RooFit.Invisible())
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.52, 0.56,
-                       1 - style.PAD_RIGHT_MARGIN - 0.03, 0.88)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.027)
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.52, 0.56,
+                       1 - style.PAD_RIGHT_MARGIN - 0.03, 0.88, 0.027)
     leg.AddEntry(mc_fill, "MC", "f")
     leg.AddEntry(mc_band, "MC stat. unc.", "f")
     leg.AddEntry(lo_core, "LO DY core (not fitted)", "l")
@@ -224,10 +199,7 @@ def plot_cores(x, data, h, fits, label, what, year, outbase, pdf_too):
     fr.Draw()
     leg.Draw()
     style.cms_label(pad1, year, full_year=True)
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(42)
-    lat.SetTextSize(style.ANN_TEXT_SIZE)
+    lat = style.latex(style.ANN_TEXT_SIZE)
     dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
     for i, line in enumerate(["H #rightarrow #mu#mu", label, what,
                               "shape fit only"]):
@@ -248,10 +220,7 @@ def plot_cores(x, data, h, fits, label, what, year, outbase, pdf_too):
     zero.SetLineStyle(2)
     zero.Draw()
 
-    os.makedirs(os.path.dirname(outbase), exist_ok=True)
-    c.SaveAs(outbase + ".png")
-    if pdf_too:
-        c.SaveAs(outbase + ".pdf")
+    style.save(c, outbase, pdf_too)
 
 
 def run_bin(args, binMVA, rng):
@@ -302,22 +271,16 @@ def run_bin(args, binMVA, rng):
                os.path.join(args.plotdir, f"MCcore_{tag}"), args.pdf)
 
     rec = {
-        "provenance": {
-            "written_utc": datetime.now(timezone.utc)
-                           .isoformat(timespec="seconds"),
-            "git_commit": config.git_commit(),
-            "category": args.category, "bin": binMVA, "year": args.year,
-            **bdtBins.selection_record(args.category, binMVA),
-            "tag": tag, "window": [config.XLOW, config.XHIGH],
-            "n_bins": nbins,
-            "gof_pmin": args.gof_pmin,
-            "gof_min_bin_significance": CHI2_MIN_BIN_SIGNIFICANCE,
-            "dy_only": args.dy_only,
-            "mc_tags": {era: bkg_mc_tags(args.category, era, args.dy_only)
-                        for era in eras},
-            "era_factors": {era: fac for era, (fac, _) in eras.items()},
-            "n_files": {era: n for era, (_, n) in eras.items()},
-        },
+        "provenance": config.provenance(
+            args.category, binMVA, args.year,
+            tag=tag, window=[config.XLOW, config.XHIGH], n_bins=nbins,
+            gof_pmin=args.gof_pmin,
+            gof_min_bin_significance=CHI2_MIN_BIN_SIGNIFICANCE,
+            dy_only=args.dy_only,
+            mc_tags={era: bkg_mc_tags(args.category, era, args.dy_only)
+                     for era in eras},
+            era_factors={era: fac for era, (fac, _) in eras.items()},
+            n_files={era: n for era, (_, n) in eras.items()}),
         "mc": {"sum_weights": h.Integral(),
                "effective_entries": h.GetEffectiveEntries()},
         "cores": cores,
@@ -326,8 +289,7 @@ def run_bin(args, binMVA, rng):
     }
     os.makedirs(args.wsdir, exist_ok=True)
     jf = os.path.join(args.wsdir, f"MCcore_{tag}.json")
-    with open(jf, "w") as fh:
-        json.dump(rec, fh, indent=2, sort_keys=True)
+    config.write_json(jf, rec)
     print(f"wrote {jf}  (cores: {', '.join(cores) or 'none'})")
 
 

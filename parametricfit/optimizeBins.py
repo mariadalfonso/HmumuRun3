@@ -54,9 +54,6 @@ A guide to the boundaries, not the result: no background-shape uncertainty
 candidates with the full chain (sigFit, bkgFit, the cards, combine -M
 Significance).
 
-Adapted from analysis/MACRO/optimize_categories.py, which counted signal and
-data in |m - 125| < 25 GeV (the blinded region included), with s^2/b, at
-least 20 background events per bin, and kept only the overall best.
 --apply writes the split (--nbins, default the recommended one) to
 fitlib/bdt_bins.json, which fitlib/bdtBins.py reads in place of its
 default SELMVA entry for the category: every fit then uses it. Commit the
@@ -85,8 +82,6 @@ import numpy as np
 import ROOT
 
 from fitlib import bdtBins, config, prepareFits as pf, style
-
-ROOT.gROOT.SetBatch(True)
 
 MASS = "HiggsCandCorrMass"
 SCORE = "discrMVA"
@@ -380,19 +375,8 @@ CUR_COLOR = ROOT.kGray + 2
 FIT_SIG_COLOR = ROOT.kAzure + 2        # signal in the fit panels (fit is red)
 
 
-def _latex(size, align=11, font=42):
-    t = ROOT.TLatex()
-    t.SetNDC()
-    t.SetTextFont(font)
-    t.SetTextSize(size)
-    t.SetTextAlign(align)
-    return t
-
-
 def _save(c, stem, args):
-    os.makedirs(os.path.dirname(stem), exist_ok=True)
-    for ext in ("png", "pdf") if args.pdf else ("png",):
-        c.SaveAs(f"{stem}.{ext}")
+    style.save(c, stem, args.pdf)
     print(f"  wrote {stem}.png")
 
 
@@ -449,7 +433,7 @@ def plot_score(sig, bkg, edges, effs, cur, args, stem):
             ln.SetLineWidth(2)
             ln.Draw()
             keep.append(ln)
-        lab = _latex(0.026, 21)
+        lab = style.latex(0.026, align=21)
         last_xn, lift = -1.0, 0.0
         for x, e in zip(edges[1:-1], effs[1:-1]):
             ln = ROOT.TLine(x, ylo, x, yline)
@@ -491,10 +475,11 @@ def plot_score(sig, bkg, edges, effs, cur, args, stem):
         keep += [frame, leg, dummy]
         c.RedrawAxis()
         style.cms_label(c, args.year, full_year=True)
-        _latex(0.032, 13).DrawLatex(0.65, 0.87,
+        style.latex(0.032, align=13).DrawLatex(0.65, 0.87,
                                     style.CAT_LABEL.get(args.category,
                                                         args.category))
-        _latex(0.028, 13).DrawLatex(0.65, 0.82, "110 < m_{#mu#mu} < 150 GeV")
+        style.latex(0.028, align=13).DrawLatex(0.65, 0.82,
+                                               "110 < m_{#mu#mu} < 150 GeV")
         _save(c, stem + ("_log" if logy else ""), args)
     return keep
 
@@ -528,8 +513,7 @@ def plot_gain(results, recommended, cur_z, args, stem):
         ln.SetLineWidth(2)
         ln.Draw()
         keep.append(ln)
-        t = _latex(0.028, 11)
-        t.SetNDC(False)
+        t = style.latex(0.028, align=11, ndc=False)
         t.SetTextColor(CUR_COLOR)
         t.DrawLatex(0.6, cur_z + 0.015 * (hi - lo),
                     f"current SELMVA: {cur_z:.3f}")
@@ -543,16 +527,15 @@ def plot_gain(results, recommended, cur_z, args, stem):
         r.SetLineColor(SIG_COLOR)
         r.Draw("P")
         keep.append(r)
-    t = _latex(0.026, 21)
-    t.SetNDC(False)
+    t = style.latex(0.026, align=21, ndc=False)
     for k0, k1 in zip(ks[:-1], ks[1:]):
         z0, z1 = results[k0][0], results[k1][0]
         t.DrawLatex(k1, z1 + 0.06 * (hi - lo), f"+{100 * (z1 / z0 - 1):.1f}%")
     style.cms_label(c, args.year, full_year=True)
-    _latex(0.032, 13).DrawLatex(0.19, 0.87,
+    style.latex(0.032, align=13).DrawLatex(0.19, 0.87,
                                 style.CAT_LABEL.get(args.category,
                                                     args.category))
-    _latex(0.028, 13).DrawLatex(
+    style.latex(0.028, align=13).DrawLatex(
         0.19, 0.82, f"circled: recommended ({recommended} bins, next "
                     f"< {100 * args.min_gain:g}%)")
     _save(c, stem, args)
@@ -631,9 +614,9 @@ def plot_bin_fits(fine_edges, sig_c, bkg_c, raw_c, args, stem):
         hb.Draw("E1 P SAME")
         chi2, npts = _poisson_chi2(n[~blind], err[~blind], mu[~blind])
         ndf = npts - (POLY[args.bkg] + 1)
-        t = _latex(0.050, 13)
+        t = style.latex(0.050, align=13)
         t.DrawLatex(0.21, 0.86, f"bin {k}: [{a / N_FINE:.3f}, {b / N_FINE:.3f})")
-        t2 = _latex(0.042, 13)
+        t2 = style.latex(0.042, align=13)
         t2.DrawLatex(0.21, 0.79, f"#chi^{{2}}/ndf = {chi2:.0f}/{ndf}")
         t2.DrawLatex(0.21, 0.73, f"b = {n.sum():.4g}, s = {s.sum():.1f}")
         leg = ROOT.TLegend(0.60, 0.70, 0.95, 0.88)

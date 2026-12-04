@@ -9,15 +9,11 @@ import ROOT
 # Goodness of fit: keep a candidate whose chi2 p-value exceeds this.
 GOF_THRESHOLD = 0.01
 
-# Minimum significance content/sqrt(sum err^2) a chi2 bin must reach; bins
-# below it are merged with their neighbours first. Without this, the
-# sparse 130-150 tail contributes bins of a handful of events whose
-# residuals are not chi2-distributed, so the p-value, and therefore the
-# GOF cut, is least reliable exactly where the candidates differ most.
-# 0 disables merging.
+# content/sqrt(sum err^2) a chi2 bin must reach; bins below it are merged
+# with their neighbours first, or the sparse 130-150 tail gives residuals
+# that are not chi2-distributed. For weighted MC it is sqrt(N_eff): ~9
+# effective entries per bin. 0 disables merging.
 CHI2_MIN_BIN_SIGNIFICANCE = 3.0
-# For weighted MC this significance is sqrt(N_eff), so 3.0 asks for
-# about 9 effective entries per merged bin.
 
 
 def merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi, threshold):

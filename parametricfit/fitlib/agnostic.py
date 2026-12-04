@@ -9,28 +9,18 @@ adds the other three, every parameter floating on the data:
     Power law + constant     f + (1 - f) (m/125)^a                     (5.10)
     Landau x Bern_n          Landau(m; mZ, s) * Bern_n(m)              (5.11)
 
-5.9 and 5.10 are written about 125 GeV rather than as the note's e^(a m) and
-m^a. That is the same set of shapes: the constant only moves the f that
-gives a shape, f_note = f / (f + (1 - f) e^(125 a)). Written literally, the
-falling term is ~1e-11 for a power law (125^-5), so f would sit at 1e-11
-against its bound at 0 and Minuit could not fit it.
+5.9 and 5.10 are written about 125 GeV, not as the note's e^(a m) and m^a:
+the same shapes (the constant only rescales f), but literally the falling
+term is ~1e-11 for a power law, and Minuit could not fit f.
 
-Landau is TMath::Landau with its location at mZ, as in the note, and its
-width FIXED at S_FIXED; Bern_n is the Bernstein of bwz.py (fit window
-mapped onto [0, 1], first coefficient 1, the others c_k = p_k^2).
-
-The width is fixed because the fit window cannot measure it. With the
-location at mZ, 110-150 GeV is the far tail, where the Landau falls as
-~ 1/(m - mZ)^2 whatever the width: from s = 0.1 to 2 GeV the normalised
-shape over the window changes by 1-4%, not even monotonically, which the
-Bernstein terms absorb. Left floating (0.1-100 GeV, until Nov 2026) every
-bin chose s = 0.1-5.5 GeV with errors up to 300 GeV, Minuit status 1 /
-covQual 2, and the F-test counted a parameter that carried no shape. In
-ggHcat bdt0 (~1.8M events) the bias study then found landbern2 biased on
-its own toys (-0.57) and an expected significance 2.4x that of every
-other function. S_FIXED = 1 GeV sits among the widths the data chose.
-Without its free width, Landau alone has no parameter, so the family
-starts at landbern1:
+Landau is TMath::Landau at mZ, as in the note, with its width FIXED at
+S_FIXED; Bern_n is bwz.py's Bernstein (c_0 = 1, c_k = p_k^2). The window
+cannot measure the width: 110-150 GeV is the far tail, ~ 1/(m - mZ)^2
+whatever the width (s = 0.1-2 GeV changes the shape by 1-4%, which the
+Bernstein absorbs). Floating, it came out unconstrained with status 1,
+the F-test counted a parameter with no shape, and the bias study found
+landbern biased. S_FIXED = 1 GeV is among the widths the data chose. With
+no free width, the family starts at landbern1:
 
     family     members                         free parameters
     expconst   expconst                        f, a          (2)

@@ -1,6 +1,10 @@
-import ROOT
-import os
+"""prepareFits.py -- the input mass histograms (data, signal and background
+MC), the eras of each year and their luminosities."""
 import getpass
+import glob
+import os
+
+import ROOT
 
 ROOTFILES_DIR = f'/work/submit/{getpass.getuser()}/HmumuRun3/ROOTFILES'
 
@@ -38,10 +42,7 @@ LUMIS = {
 # shared configuration and helpers
 # ---------------------------------------------------------------------------
 
-# BDT-bin selection thresholds: SELMVA and get_selection live in bdtBins.py
-# (fitlib/bdt_bins.json, written by optimizeBins.py --apply, or the
-# defaults there). Single source of truth for getHisto, getHistoSignal and
-# getHistoBkgMC.
+# the BDT-bin cuts, re-exported from bdtBins.py
 from .bdtBins import (SELMVA, SELMVA_SOURCE, get_selection,  # noqa: F401
                       selection_record)
 
@@ -264,19 +265,21 @@ def fill_mass_histo(df, name, title, nbin, low, high):
     return h.GetValue()
 
 
+def _mass_histo(df, sel, mc_cut, mc_what, name, title, nbin, low, high):
+    """fill_mass_histo of df after the bin's cut `sel`, a valid mass and
+    the sample cut `mc_cut` (the event selection of every histogram)."""
+    df = (df.Filter(sel, "selection cut")
+          .Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
+          .Filter(mc_cut, mc_what))
+    return fill_mass_histo(df, name, title, nbin, low, high)
+
+
 def safe_add_tree(file_list, filepath_pattern, treename="events"):
     """Safely add ROOT files to a list if they contain the TTree."""
-    import os
-    import glob
-
-    #print('to search filepath = ',filepath)
     files = glob.glob(filepath_pattern)
-
     if not files:
         print(f"⚠️ File not found (glob): {filepath_pattern}")
         return False
-
-    n_added = 0
 
     for filepath in sorted(files):
         f = ROOT.TFile.Open(filepath)
@@ -291,35 +294,8 @@ def safe_add_tree(file_list, filepath_pattern, treename="events"):
 
         f.Close()
         file_list.append(filepath)
-        n_added += 1
         print(f"✅ Added {filepath}")
-
     return True
-
-def getHistoSignal(nbin, low, high, category, year, binMVA, sig,
-                   rootfiles_dir=ROOTFILES_DIR):
-    """Signal-only mass histogram for one (category, BDT bin, production mode).
-
-    signal is never blinded and never region-restricted. 
-    Returns a detached TH1, or None if no signal files were found.
-    """
-    print("getHistoSignal getting called for year: ", year)
-
-    year = normalize_year(year)
-    files = get_signal_files(sig, category, year, rootfiles_dir)
-    if not files:
-        print(f"⚠️ no signal files for {sig} {category} {year}")
-        return None
-
-    df = ROOT.RDataFrame("events", files)
-    print(f"✅ Loaded {df.Count().GetValue()} entries from {len(files)} files")
-
-    df = df.Filter(get_selection(category, binMVA), "selection cut")
-    df = df.Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
-    df = df.Filter("mc >= 10 && mc <= 15", "Signal (ggH, VBF, VH, ttH)")
-
-    return fill_mass_histo(df, f"h_{category}_{year}", f"{category} {year}",
-                           nbin, low, high)
 
 
 def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
@@ -338,12 +314,11 @@ def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
     for era in signal_yield_scales(year):
         files = _collect_files([(era, SIGNAL_TAGS[sig])], category,
                                rootfiles_dir)
-        df = (ROOT.RDataFrame("events", files)
-              .Filter(get_selection(category, binMVA), "selection cut")
-              .Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
-              .Filter("mc >= 10 && mc <= 15", "Signal (ggH, VBF, VH, ttH)"))
-        out[era] = fill_mass_histo(df, f"h_{category}_{binMVA}_{sig}_{era}",
-                                   f"{category} {era}", nbin, low, high)
+        out[era] = _mass_histo(
+            ROOT.RDataFrame("events", files), get_selection(category, binMVA),
+            "mc >= 10 && mc <= 15", "Signal (ggH, VBF, VH, ttH)",
+            f"h_{category}_{binMVA}_{sig}_{era}", f"{category} {era}",
+            nbin, low, high)
         print(f"✅ {sig} {era}: {len(files)} file(s)")
     return out
 
@@ -351,34 +326,19 @@ def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
 def getHisto(nbin, low, high, category, year, binMVA,
              rootfiles_dir=ROOTFILES_DIR):
     """Mass histogram for data."""
-
     print("getHisto getting called for year: ", year)
-
     year = normalize_year(year)
-
     files = get_data_files(year, category, rootfiles_dir)
-
     if not files:
         print(f"⚠️ no data files for {category} {year}")
         return None
-
-    selection_cut = get_selection(category, binMVA)
-
-    # --- Build the RDataFrame ---
+    sel = get_selection(category, binMVA)
     df = ROOT.RDataFrame("events", files)
     print(f"✅ Loaded {df.Count().GetValue()} entries from {len(files)} files")
-
-    df = df.Filter("{}".format(selection_cut), "selection cut")
-
-    # --- Filters ---
-    # Sanity check: skip NaN masses
-    df = df.Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
-
-    df_sel = df.Filter("mc < 0 && mc > -100 ", "data ")
-
-    # --- Histogram creation ---
-    return fill_mass_histo(df_sel, f"h_{category}_{year}", f"{category} {year}",
-                           nbin, low, high)
+    return _mass_histo(df, sel,
+                       "mc < 0 && mc > -100 ", "data ",
+                       f"h_{category}_{year}", f"{category} {year}",
+                       nbin, low, high)
 
 
 def _require_branch(files, branch, category, treename="events"):
@@ -423,13 +383,10 @@ def getHistoBkgMC(nbin, low, high, category, year, binMVA,
     total, info = None, {}
     for era, factor in signal_yield_scales(year).items():
         files = per_era[era]
-        df = ROOT.RDataFrame("events", files)
-        df = df.Filter(sel, "selection cut")
-        df = df.Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
-        df = df.Filter("mc > 15", "background MC")
-        h = fill_mass_histo(df, f"h_bkgmc_{category}_{binMVA}_{era}",
-                            f"{category} {era} background MC",
-                            nbin, low, high)
+        h = _mass_histo(ROOT.RDataFrame("events", files), sel,
+                        "mc > 15", "background MC",
+                        f"h_bkgmc_{category}_{binMVA}_{era}",
+                        f"{category} {era} background MC", nbin, low, high)
         h.Scale(factor)
         print(f"✅ background MC {era}: {len(files)} file(s), "
               f"x {factor:.3f}, sum w = {h.Integral():.1f}")

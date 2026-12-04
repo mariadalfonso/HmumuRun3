@@ -1,21 +1,19 @@
 """
 toyGof.py -- the goodness of fit of a bias-study toy fit: the S+B
-expectation at the fit's best point against the toy, as a binned chi2
-with fitlib/gof.py's bin merging and its p-value (the same test bkgFit.py
-applies to the data, over the full window: the toy fit sees every bin).
+expectation at the fit's best point against the toy, a binned chi2 with
+fitlib/gof.py's bin merging and its p-value (bkgFit.py's test on the data,
+over the full window: the toy fit sees every bin).
 
 biasStudy.py --mode single runs each toy fit with Combine's
---trackParameters on every floating parameter of the fit function, so
-the best-fit row of the fit file holds the point; here the workspace is
-set to it, toy by toy, and the expectation compared with the toy. The
-workspace has RooMultiPdfs, so this needs the Combine library.
+--trackParameters on the fit's floating parameters, so the best-fit row
+of the fit file holds the point; the workspace (RooMultiPdfs: needs the
+Combine library) is set to it toy by toy.
 
     ndf = merged bins - (free parameters + 1 for r)
 
-where the free parameters are the fit function's shape parameters and
-the background normalisation; the constrained nuisances (the muon scale
-and resolution) float in the fit too but are not counted, their
-constraint holds them near nominal.
+the free parameters being the fit function's shape parameters and the
+background normalisation; the constrained nuisances (muon scale and
+resolution) float too but are not counted, their constraint holds them.
 """
 
 import math
@@ -37,19 +35,6 @@ def find_add(pdf, multi):
     or the RooAddPdf itself)."""
     return next((add for add in channel_adds(pdf)
                  if any(p.dependsOn(multi) for p in add.pdfList())), None)
-
-
-def category_labels(cat):
-    """The state names of a RooAbsCategory."""
-    try:
-        return [str(s.first) for s in cat.states()]    # ROOT >= 6.22
-    except AttributeError:
-        it = cat.typeIterator()
-        out, t = [], it.Next()
-        while t:
-            out.append(t.GetName())
-            t = it.Next()
-        return out
 
 
 class Channel:
@@ -168,15 +153,23 @@ def toys_gof(channel, toys_path, rows, npar):
     return out
 
 
+def median(v):
+    """The median of v, nan if empty."""
+    s = sorted(v)
+    n = len(s)
+    if n == 0:
+        return float("nan")
+    return s[n // 2] if n % 2 else 0.5 * (s[n // 2 - 1] + s[n // 2])
+
+
 def summarize_p(pvalues, threshold=GOF_THRESHOLD):
     """The p-values of one cell's toys: their number, median and the
     fraction above the goodness-of-fit threshold."""
-    ps = sorted(pvalues)
+    ps = list(pvalues)
     n = len(ps)
     if not n:
         return {"n": 0}
-    med = ps[n // 2] if n % 2 else 0.5 * (ps[n // 2 - 1] + ps[n // 2])
-    return {"n": n, "median_p": med, "threshold": threshold,
+    return {"n": n, "median_p": median(ps), "threshold": threshold,
             "frac_pass": sum(1 for p in ps if p > threshold) / float(n)}
 
 
@@ -195,7 +188,7 @@ def channel_adds(pdf):
         return [pdf]
     out = []
     if pdf.InheritsFrom("RooSimultaneous"):
-        for label in category_labels(pdf.indexCat()):
+        for label in (str(s.first) for s in pdf.indexCat().states()):
             sub = pdf.getPdf(label)
             if sub:
                 out += channel_adds(sub)

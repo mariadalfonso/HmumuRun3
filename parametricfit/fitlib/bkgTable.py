@@ -10,18 +10,17 @@ A family with no order that passes the goodness of fit is "fails GOF",
 with the best p-value its orders reached; one not fitted in a bin is "-".
 The default member (pdfindex 0, lowest penalised NLL) has a blue cell.
 
-The rows are the bins of the BDT split in force (bdtBins.SELMVA) with a
-Bkg_<tag>_params.json in the wsdir made with today's cut, so the table is
-complete once the last bin is fitted. Written to
+The rows are the bins of the BDT split in force with a
+Bkg_<tag>_params.json made with today's cut in the wsdir, so the table is
+complete once the last bin is fitted:
 <plotdir>/<cat>/bkg_table_<cat>_<year>.png.
 """
 
-import json
 import os
 
 import ROOT
 
-from . import bdtBins, style
+from . import bdtBins, config, style
 from . import pdfDefinitions as pdefs
 
 # pixel sizes of the drawn table
@@ -49,12 +48,9 @@ def read_bins(wsdir, category, year):
         path = os.path.join(wsdir, f"Bkg_{category}_{b}_{year}_params.json")
         if not os.path.isfile(path):
             continue
-        with open(path) as fh:
-            rec = json.load(fh)
-        sel = rec["provenance"].get("selection")
-        if sel is not None and sel != cuts[b]:
-            continue
-        recs[b] = rec
+        rec = config.read_json(path)
+        if rec["provenance"].get("selection") == cuts[b]:
+            recs[b] = rec
     return recs
 
 
@@ -104,13 +100,9 @@ def draw(recs, fams, category, year, outbase, pdf):
     def Y(px):                       # pixels from the top
         return 1 - px / float(h)
 
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(43)
+    lat = style.latex(14, font=43, align=33)
     keep.append(lat)
     # title band: the category and data, what the table is
-    lat.SetTextSize(14)
-    lat.SetTextAlign(33)
     lat.DrawLatex(X(w - SIDE_PX), Y(12), "%s %s (%.1f TeV)" % (
         category, year, style.SQRT_S_TEV))
     lat.SetTextAlign(13)
@@ -193,9 +185,7 @@ def draw(recs, fams, category, year, outbase, pdf):
                   "blue: the default member (lowest penalised NLL)." % (
                       prov["f_threshold"], prov["gof_threshold"]))
     keep.append(c)
-    c.SaveAs(f"{outbase}.png")
-    if pdf:
-        c.SaveAs(f"{outbase}.pdf")
+    style.save(c, outbase, pdf)
 
 
 def write_table(wsdir, category, year, plotdir, pdf=False):
@@ -213,7 +203,6 @@ def write_table(wsdir, category, year, plotdir, pdf=False):
             (cell(rec, f)[2] + (" *" if cell(rec, f)[0] == "best" else ""))
             .ljust(wid) for f in fams))
     print("* the default member (pdfindex 0)")
-    os.makedirs(os.path.join(plotdir, category), exist_ok=True)
     outbase = os.path.join(plotdir, category, f"bkg_table_{category}_{year}")
     draw(recs, fams, category, year, outbase, pdf)
     return f"{outbase}.png"

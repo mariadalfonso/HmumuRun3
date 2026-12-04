@@ -27,20 +27,14 @@ Bern_n is the same Bernstein as bwz.py: on the fit window mapped onto
 [0, 1], first coefficient fixed to 1, the others c_k = p_k^2 (never
 negative; bwz.BERN_RANGE).
 
-The normalisation is numeric, and it must be both accurate and smooth in
-the coefficients. RooFit's default 1D integrator (Romberg, at most 20
-steps) gets the integral of this 161-piece formula wrong by ~8e-4, by an
-amount that changes with the coefficients; with ~1e6 events that moves the
-minimum (fewzbern3 fitted to its own Asimov in ggHcat bdt0 gave a Bias of
--1.0). Adaptive Gauss-Kronrod (eps 1e-5, used until Nov 2026) is accurate
-at most parameter values but not all: where its subdivision changes, the
-integral jumps, by 2.6e-4 at the bdt3 minimum (3.4 units of NLL there),
-and Minuit can neither converge (status 3, Minuit2 aborts) nor find the
-error on r. Every FEWZ pdf therefore integrates with a FIXED rule, the
-midpoint rule on INT_BINS bins (RooBinIntegrator): its result is exactly
-linear in the c_k, so smooth, and ~2e-8 off (4000 and 16000 bins agree to
-2e-8). The setting is stored with the pdf, so Combine reading the
-workspace uses it too.
+The normalisation is numeric and must be accurate AND smooth in the
+coefficients. RooFit's default (Romberg, 20 steps) is ~8e-4 off this
+161-piece formula, by an amount that varies with the coefficients, which
+biases fits of ~1e6 events; adaptive Gauss-Kronrod jumps where its
+subdivision changes, and Minuit then fails to converge. So every FEWZ pdf
+uses the midpoint rule on INT_BINS bins (RooBinIntegrator): exactly linear
+in the c_k, and ~2e-8 off. The setting is stored with the pdf, so Combine
+uses it too.
 """
 
 import ctypes
@@ -58,9 +52,7 @@ SPLINE = "fewz_spline"
 MREF = 125.0                # the spline is divided by its value here
 MAX_ORDER = 4               # fewzbern1-4
 
-# the normalisation integral: see the docstring. A tighter tolerance only
-# adds "roundoff error" messages (the pieces meet to rounding), not accuracy
-# that matters
+# the normalisation integral: see the docstring
 INT_METHOD = "RooBinIntegrator"   # fixed midpoint rule: no adaptive jumps
 INT_BINS = 4000             # 0.01 GeV over 110-150: ~2e-8 off, ~2 ms each
 
@@ -133,15 +125,11 @@ _QUIET = False
 def quiet_bin_integrator():
     """Hide RooFit's Integration WARNINGs, keep its Integration ERRORs.
 
-    RooBinIntegrator warns each time it is built ("integrand provide no
-    binning definition ... substituting default binning of INT_BINS bins"):
-    a formula pdf has no bin boundaries of its own, and RooFit builds a new
-    integral for every fit and normalisation set. The warning is expected
-    (INT_BINS is the binning we want) but floods the log. RooFit gives the
-    message no object to filter on, so the whole topic goes from the
-    streams that print WARNING, and a new stream prints it again from ERROR
-    up. Only the printing changes, not the integrals or the workspaces.
-    Call once per process, from a script; Combine never needs it.
+    RooBinIntegrator warns ("substituting default binning of INT_BINS
+    bins") at every integral it builds: expected, but it floods the log.
+    The message has no object to filter on, so the topic is removed from
+    the streams that print WARNING and a new stream prints it from ERROR
+    up. Only the printing changes. Call once per process, from a script.
     """
     global _QUIET
     if _QUIET:
