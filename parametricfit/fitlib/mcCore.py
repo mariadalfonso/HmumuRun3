@@ -53,23 +53,13 @@ NPAR = {f"{c}{n}": n for c in CORES for n in range(1, MAX_ORDER + 1)}
 FAMILIES = {c: [f"{c}{n}" for n in range(1, MAX_ORDER + 1)] for c in CORES}
 
 
-def _t(m, lo, hi):
-    return f"((2*{m}-{lo + hi!r})/{hi - lo!r})"
-
-
-def _cheb(t):
-    """T1..T4 written out: cos(n*acos(t)) is NaN for |t| > 1."""
-    return [t, f"(2*{t}*{t}-1)", f"(4*{t}*{t}*{t}-3*{t})",
-            f"(8*{t}*{t}*{t}*{t}-8*{t}*{t}+1)"]
-
-
 def core_expr(model, p, m, lo, hi):
     """The core as a formula string in the mass `m`.
 
     p: one string per parameter of CORES[model], either a reference
     ("@1") for the MC fit or a number (repr) once frozen.
     """
-    t = _t(m, lo, hi)
+    t = dyCore.cheb_t(m, lo, hi)
     if model == "mcexp":
         th, b1, b2, b3, b4 = p
         f = f"(1/(1+exp(-{th})))"
@@ -84,7 +74,7 @@ def core_expr(model, p, m, lo, hi):
                 f"+(1-{f})*TMath::Power({x},-{b4}))")
     if model == "mcdy":
         c1, c2, c3 = p
-        T = _cheb(t)
+        T = dyCore.cheb_terms(t)
         corr = f"(1+{c1}*{T[0]}+{c2}*{T[1]}+{c3}*{T[2]})"
         # guard: a linear correction can dip below zero far from the MC
         return f"({dyCore.core_expr(m)}*TMath::Max({corr},1e-9))"
@@ -129,7 +119,7 @@ def create_pdfs(x, tag, mc_core):
     Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
     """
     lo, hi = x.getMin(), x.getMax()
-    cheb = _cheb(_t("@0", lo, hi))
+    cheb = dyCore.cheb_terms(dyCore.cheb_t("@0", lo, hi))
     pdfs, params = {}, {}
     for model in CORES:
         if model not in mc_core:
@@ -139,13 +129,9 @@ def create_pdfs(x, tag, mc_core):
             params[f"{model}_a{n}"] = RooRealVar(
                 f"{model}_a{n}_{tag}", f"{model}_a{n}", 0., *COEF_RANGE)
         for n in range(1, MAX_ORDER + 1):
-            coefs = RooArgList(x)
-            for i in range(1, n + 1):
-                coefs.add(params[f"{model}_a{i}"])
-            arg = " + ".join(f"@{i}*{cheb[i - 1]}" for i in range(1, n + 1))
-            pdfs[f"{model}{n}"] = RooGenericPdf(
-                f"{model}{n}_{tag}", f"{model}{n}",
-                f"{core}*exp({arg})", coefs)
+            pdfs[f"{model}{n}"] = dyCore.exp_cheb(
+                x, f"{model}{n}", tag, core, cheb,
+                [params[f"{model}_a{i}"] for i in range(1, n + 1)])
     return pdfs, params
 
 

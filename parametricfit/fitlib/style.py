@@ -4,8 +4,10 @@ canvas and pad geometry, markers, colours, the category / bin / mode labels,
 and the helpers that draw them.
 
 Importing it also sets ROOT up for batch plotting (batch mode, RooFit
-messages, Sumw2), as importing sigFit.py used to.
+messages, Sumw2).
 """
+
+import os
 
 import ROOT
 
@@ -13,8 +15,8 @@ from . import config
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
-# Empty tail bins have zero error, so their pull is undefined
-# Supress these erros for EVERY stream
+# Empty tail bins have zero error and an undefined pull: silence the
+# Plotting topic on every stream
 for _i in range(ROOT.RooMsgService.instance().numStreams()):
     ROOT.RooMsgService.instance().getStream(_i).removeTopic(ROOT.RooFit.Plotting)
 ROOT.TH1.SetDefaultSumw2(True)
@@ -31,8 +33,11 @@ CMS_TEXT_SIZE_FRAC = 0.75
 EXTRA_OVER_CMS_TEXT_SIZE = 0.76
 LUMI_TEXT_SIZE_FRAC = 0.6
 
-# Integrated luminosity: LUMIS and the era groups live in prepareFits.py,
-# so the label is always computed from the same eras the files come from.
+# Gap from "CMS" to "Internal" in units of the CMS text size, for
+# cms_label(scaled=True). ROOT sizes text by the pad's shorter side but NDC x
+# is a fraction of its width, so a fixed 0.10 NDC (right on the 600x420 upper
+# pads) makes the two overlap on square canvases (2.4 gives 0.144 there).
+CMS_EXTRA_OFFSET = 2.4
 
 # canvas / pad geometry (plot_style values)
 CANVAS_W, CANVAS_H = 600, 600
@@ -45,25 +50,31 @@ PAD_BOTTOM_MARGIN = 0.13
 PAD_LEFT_MARGIN = 0.15
 PAD_RIGHT_MARGIN = 0.05
 
-# Lower-pad text in ABSOLUTE pixel sizes (font code ending in 3), so it
-# renders consistently despite the pad's small height.
+# Lower-pad text is in absolute pixels (font 43), whatever the pad height.
 RATIO_X_TITLE_OFFSET = 1.0
 RATIO_Y_TITLE_OFFSET = 1.4
 
-# On-plot annotation. Sizes are fractions of the UPPER pad's height (font 42),
-# so they scale with RATIO_SPLIT. Line spacing is derived from the text size
-# rather than fixed, so raising the size does not make the lines overlap.
+# On-plot annotation, font 42, as fractions of the upper pad's height;
+# line spacing scales with the text size.
 ANN_TEXT_SIZE = 0.040        # left block: "H -> mumu" and the category
 PARAM_TEXT_SIZE = 0.040      # right block: yield, N_eff, fitted parameters
 LINE_SPACING = 1.35          # dy = LINE_SPACING * text size
-PARAM_BLOCK_WIDTH = 0.42     # left edge of the right block, from the frame's
-                             # right edge. Widen if long lines get clipped.
 
 DATA_MARKER_STYLE = 24
 DATA_MARKER_SIZE = 0.8
 DATA_LINE_WIDTH = 1
 
 FIT_COLOR_RGB = (237, 41, 57)     # plot_style "redMed"
+
+# overlay colours, the first the fit colour
+PALETTE_RGB = [
+    FIT_COLOR_RGB,      # red
+    (31, 78, 158),      # blue
+    (34, 139, 34),      # green
+    (230, 159, 0),      # orange
+    (128, 64, 160),     # violet
+    (0, 158, 176),      # teal
+]
 
 CAT_LABEL = {
     "ggHcat":  "ggH cat.",
@@ -76,9 +87,7 @@ CAT_LABEL = {
 }
 BIN_LABEL = {
     "incl": "inclusive",
-    "bdt0": "BDT bin 0",
-    "bdt1": "BDT bin 1",
-    "bdt2": "BDT bin 2",
+    **{f"bdt{i}": f"BDT bin {i}" for i in range(10)},
     "":     "inclusive",
 }
 MODE_LABEL = {
@@ -108,6 +117,11 @@ def fit_color():
     return ROOT.TColor.GetColor(*FIT_COLOR_RGB)
 
 
+def color(i):
+    """ROOT colour index of overlay i (cycling through PALETTE_RGB)."""
+    return ROOT.TColor.GetColor(*PALETTE_RGB[i % len(PALETTE_RGB)])
+
+
 def setup_style():
     """Minimal global style: no stat box, no title, ticks on all four sides."""
     ROOT.gStyle.SetOptStat(0)
@@ -122,14 +136,37 @@ def setup_style():
     ROOT.gStyle.SetLineColor(ROOT.kBlack)
 
 
-def cms_label(pad, year, full_year=False):
+def _short_side(pad):
+    """min(width, height) / width of the pad in pixels, None if zero width."""
+    w = pad.GetWw() * pad.GetAbsWNDC()
+    h = pad.GetWh() * pad.GetAbsHNDC()
+    return min(w, h) / w if w > 0 else None
+
+
+def lumi_text(year, full_year=False, warn=True):
+    """'<lumi> fb^{-1} (13.6 TeV)', or the energy alone without a luminosity."""
+    lumi = config.get_lumi(year, full_year) if year else 0.0
+    if warn and lumi <= 0:
+        print(f"warning: no luminosity found for year tag '{year}'")
+    if lumi > 0:
+        return "%.1f fb^{-1} (%.1f TeV)" % (lumi, SQRT_S_TEV)
+    return "(%.1f TeV)" % SQRT_S_TEV      # e.g. the sigFit.closure test
+
+
+def cms_label(pad, year, full_year=False, scaled=False, scale=1.0, warn=True):
     """CMS + extra text top-left, lumi + energy top-right, above the frame.
-    full_year: label the data luminosity instead of the signal MC's."""
+
+    full_year: label the data luminosity instead of the signal MC's.
+    scaled: put "Internal" CMS_EXTRA_OFFSET CMS-text sizes after "CMS",
+    scaled to the pad shape, instead of 0.10 NDC. scale: shrink the whole
+    header. warn: print a warning when there is no luminosity.
+    """
     pad.cd()
     t = pad.GetTopMargin()
     l = pad.GetLeftMargin()
     r = pad.GetRightMargin()
     y = 1 - t + 0.2 * t
+    size = CMS_TEXT_SIZE_FRAC * t * scale
 
     latex = ROOT.TLatex()
     latex.SetNDC()
@@ -138,26 +175,36 @@ def cms_label(pad, year, full_year=False):
 
     latex.SetTextFont(61)
     latex.SetTextAlign(11)
-    latex.SetTextSize(CMS_TEXT_SIZE_FRAC * t)
+    latex.SetTextSize(size)
     latex.DrawLatex(l, y, CMS_TEXT)
 
     if CMS_EXTRA_TEXT:
+        f = _short_side(pad) if scaled else None
+        dx = 0.10 if f is None else CMS_EXTRA_OFFSET * size * f
         latex.SetTextFont(52)
-        latex.SetTextSize(EXTRA_OVER_CMS_TEXT_SIZE * CMS_TEXT_SIZE_FRAC * t)
-        latex.DrawLatex(l + 0.10, y, CMS_EXTRA_TEXT)
+        latex.SetTextSize(EXTRA_OVER_CMS_TEXT_SIZE * CMS_TEXT_SIZE_FRAC * t
+                          * scale)
+        latex.DrawLatex(l + dx, y, CMS_EXTRA_TEXT)
 
-    lumi = config.get_lumi(year, full_year) if year else 0.0
-    if lumi <= 0:
-        print(f"warning: no luminosity found for year tag '{year}'")
+    txt = lumi_text(year, full_year, warn)
     latex.SetTextFont(42)
     latex.SetTextAlign(31)
-    latex.SetTextSize(LUMI_TEXT_SIZE_FRAC * t)
-    if lumi > 0:
-        txt = "%.1f fb^{-1} (%.1f TeV)" % (lumi, SQRT_S_TEV)
-    else:
-        txt = "(%.1f TeV)" % SQRT_S_TEV      # e.g. the sigFit.closure test
+    latex.SetTextSize(LUMI_TEXT_SIZE_FRAC * t * scale)
     latex.DrawLatex(1 - r, y, txt)
     return latex
+
+
+def canvas(name, width=CANVAS_W, right=PAD_RIGHT_MARGIN, ticks=False):
+    """Single-pad canvas with the standard margins (and ticks: SetTickx/y)."""
+    c = ROOT.TCanvas(name, "", width, CANVAS_H)
+    c.SetTopMargin(PAD_TOP_MARGIN)
+    c.SetBottomMargin(PAD_BOTTOM_MARGIN)
+    c.SetLeftMargin(PAD_LEFT_MARGIN)
+    c.SetRightMargin(right)
+    if ticks:
+        c.SetTickx()
+        c.SetTicky()
+    return c
 
 
 def make_canvas_pads(name):
@@ -195,10 +242,59 @@ def _style_ratio_axis(axis, offset):
     axis.SetTitleOffset(offset)
 
 
-def _style_lower_marker(obj):
-    """Black points for a lower-pad plottable."""
+def style_axes(obj, xoff=1.15, yoff=1.60):
+    """_style_ratio_axis on the x and y axes of obj."""
+    _style_ratio_axis(obj.GetXaxis(), xoff)
+    _style_ratio_axis(obj.GetYaxis(), yoff)
+
+
+def _style_lower_marker(obj, line_width=True):
+    """Black points for a lower-pad plottable (line width left alone if not
+    line_width)."""
     obj.SetMarkerStyle(DATA_MARKER_STYLE)
     obj.SetMarkerSize(DATA_MARKER_SIZE)
     obj.SetMarkerColor(ROOT.kBlack)
     obj.SetLineColor(ROOT.kBlack)
-    obj.SetLineWidth(DATA_LINE_WIDTH)
+    if line_width:
+        obj.SetLineWidth(DATA_LINE_WIDTH)
+
+
+def latex(size, font=42, align=None, ndc=True):
+    """A TLatex in NDC (unless ndc=False) with this font, size and align."""
+    t = ROOT.TLatex()
+    if ndc:
+        t.SetNDC()
+    t.SetTextFont(font)
+    t.SetTextSize(size)
+    if align is not None:
+        t.SetTextAlign(align)
+    return t
+
+
+def legend(x1, y1, x2, y2, size=None, font=42):
+    """A borderless, transparent TLegend."""
+    leg = ROOT.TLegend(x1, y1, x2, y2)
+    leg.SetBorderSize(0)
+    leg.SetFillStyle(0)
+    leg.SetTextFont(font)
+    if size is not None:
+        leg.SetTextSize(size)
+    return leg
+
+
+def text_lines(lines, x, y, size=ANN_TEXT_SIZE, dy=None):
+    """Draw lines top-down from (x, y) in NDC, LINE_SPACING * size apart
+    unless dy is given. Returns the TLatex."""
+    t = latex(size)
+    dy = LINE_SPACING * size if dy is None else dy
+    for i, line in enumerate(lines):
+        t.DrawLatex(x, y - i * dy, line)
+    return t
+
+
+def save(c, outbase, pdf=False):
+    """outbase.png (and .pdf), creating the directory."""
+    os.makedirs(os.path.dirname(outbase) or ".", exist_ok=True)
+    c.SaveAs(outbase + ".png")
+    if pdf:
+        c.SaveAs(outbase + ".pdf")

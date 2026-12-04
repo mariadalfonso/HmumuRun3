@@ -1,0 +1,70 @@
+{
+  "ggHcat_bdt0_Run3": {
+    "carddir": "WS_Run3_5bins_bdt0hi",
+    "chosen": null,
+    "evidence": "BIAS_bdt0_exp3pow3",
+    "order": {
+      "bwzredux": 3,
+      "exponential": 3,
+      "fewzbern": 3,
+      "landbern": 3,
+      "power": 3
+    },
+    "updated": "2026-12-02"
+  },
+  "ggHcat_bdt1_Run3": {
+    "carddir": "WS_Run3_5bins_bdt1exp3",
+    "chosen": "exp3",
+    "chosen_max_abs_bias": 0.104,
+    "evidence": "BIAS_bdt1_exp3",
+    "order": {
+      "bwzredux": 3,
+      "exponential": 3,
+      "fewzbern": 3,
+      "landbern": 3,
+      "power": 3
+    },
+    "updated": "2026-12-02"
+  },
+  "ggHcat_bdt2_Run3": {
+    "carddir": "WS_Run3_5bins_bdt2order3",
+    "chosen": "exp3",
+    "chosen_max_abs_bias": 0.08,
+    "evidence": "BIAS_bdt2order3",
+    "order": {
+      "bwzredux": 3,
+      "exponential": 3,
+      "fewzbern": 3,
+      "landbern": 3,
+      "power": 3
+    },
+    "updated": "2026-12-02"
+  },
+  "ggHcat_bdt3_Run3": {
+    "carddir": "WS_Run3_5bins_bdt3exp3bern2",
+    "chosen": null,
+    "evidence": "BIAS_bdt3_exp3bern2",
+    "order": {
+      "bwzredux": 3,
+      "exponential": 3,
+      "fewzbern": 2,
+      "landbern": 2,
+      "power": 2
+    },
+    "updated": "2026-12-02"
+  },
+  "ggHcat_bdt4_Run3": {
+    "carddir": "WS_Run3_5bins_bdt4_order2",
+    "chosen": "pow2",
+    "chosen_max_abs_bias": 0.141,
+    "evidence": "BIAS_bdt4_order2",
+    "order": {
+      "bwzredux": 2,
+      "exponential": 2,
+      "fewzbern": 2,
+      "landbern": 2,
+      "power": 2
+    },
+    "updated": "2026-12-02"
+  }
+}
