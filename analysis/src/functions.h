@@ -1038,6 +1038,164 @@ float getRpt(const TLorentzVector& mu1, const TLorentzVector& mu2,
 
 }
 
+// Check whether a reco jet (by its index in the Jet collection) is
+// gen-matched to a quark originating from a W(24) or Z(23).
+// Returns the mother pdgId (±24 or ±23) if matched, 0 otherwise.
+int jetGenOriginV(int jetIdx,
+                  const Vec_s& Jet_genJetIdx,
+                  const Vec_f& GenJet_eta, const Vec_f& GenJet_phi,
+                  const Vec_f& GenPart_eta, const Vec_f& GenPart_phi,
+                  const Vec_i& GenPart_pdgId, const Vec_s& GenPart_genPartIdxMother,
+                  const Vec_i& GenPart_status) {
+
+    if (jetIdx < 0 || jetIdx >= (int)Jet_genJetIdx.size()) return 0;
+    int gji = Jet_genJetIdx[jetIdx];
+    if (gji < 0 || gji >= (int)GenJet_eta.size()) return 0;
+
+    float gjEta = GenJet_eta[gji];
+    float gjPhi = GenJet_phi[gji];
+
+    float bestDR2 = 0.16f; // dR < 0.4
+    int   bestMom = 0;
+
+    for (int ip = 0; ip < (int)GenPart_pdgId.size(); ip++) {
+        int apdg = std::abs(GenPart_pdgId[ip]);
+        if (apdg < 1 || apdg > 5) continue;  // light quarks only
+        if (GenPart_status[ip] != 23 && GenPart_status[ip] != 71) continue;
+
+        int mi = GenPart_genPartIdxMother[ip];
+        if (mi < 0 || mi >= (int)GenPart_pdgId.size()) continue;
+        int amom = std::abs(GenPart_pdgId[mi]);
+        if (amom != 24 && amom != 23) continue;
+
+        float deta = gjEta - GenPart_eta[ip];
+        float dphi = gjPhi - GenPart_phi[ip];
+        while (dphi >  M_PI) dphi -= 2*M_PI;
+        while (dphi < -M_PI) dphi += 2*M_PI;
+        float dr2 = deta*deta + dphi*dphi;
+
+        if (dr2 < bestDR2) {
+            bestDR2 = dr2;
+            bestMom = GenPart_pdgId[mi];
+        }
+    }
+    return bestMom;
+}
+
+// Find the best resolved W->jj candidate: the AK4 jet pair whose dijet
+// mass best matches m_W = 80.4 GeV.  chi2 = ((m_jj - 80.4)/10)^2.
+// Returns {idx1, idx2, chi2*100}, or {-1, -1, -1} if < 2 good jets.
+stdVec_i getResolvedWjj(const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& masses,
+                        const Vec_b& goodMask) {
+
+    stdVec_i result = {-1, -1, -1};
+
+    const float mW = 80.4f, sigW = 10.0f;
+
+    std::vector<int> goodIdx;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        if (goodMask[i]) goodIdx.push_back(i);
+    }
+
+    float bestChi2 = 1e9f;
+    for (int ii = 0; ii < (int)goodIdx.size(); ii++) {
+        for (int jj = ii + 1; jj < (int)goodIdx.size(); jj++) {
+            int i = goodIdx[ii];
+            int j = goodIdx[jj];
+
+            PtEtaPhiMVector pi(pts[i], etas[i], phis[i], masses[i]);
+            PtEtaPhiMVector pj(pts[j], etas[j], phis[j], masses[j]);
+            float mjj = (pi + pj).M();
+
+            float chi2 = pow((mjj - mW) / sigW, 2);
+            if (chi2 < bestChi2) {
+                bestChi2 = chi2;
+                result[0] = i; result[1] = j;
+                result[2] = (int)(chi2 * 100);
+            }
+        }
+    }
+
+    return result;
+}
+
+// Top -> W(->jj) + b reconstruction: given the W candidate, find the best b-jet
+// Returns {b_idx, top_chi2*100, top_mass*100}
+stdVec_i getResolvedTop(int wIdx0, int wIdx1,
+                         const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& masses,
+                         const Vec_b& goodMask, const Vec_f& btagScores, float btagWP) {
+
+    stdVec_i result = {-1, -1, -1};
+    if (wIdx0 < 0 || wIdx1 < 0) return result;
+
+    const float mTop = 172.5f, sigTop = 20.0f;
+
+    PtEtaPhiMVector pW0(pts[wIdx0], etas[wIdx0], phis[wIdx0], masses[wIdx0]);
+    PtEtaPhiMVector pW1(pts[wIdx1], etas[wIdx1], phis[wIdx1], masses[wIdx1]);
+    auto pW = pW0 + pW1;
+
+    float bestChi2 = 1e9f;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        if (!goodMask[i]) continue;
+        if (i == wIdx0 || i == wIdx1) continue;
+        if (btagScores[i] < btagWP) continue;
+
+        PtEtaPhiMVector pb(pts[i], etas[i], phis[i], masses[i]);
+        float mTop_cand = (pW + pb).M();
+        float chi2 = pow((mTop_cand - mTop) / sigTop, 2);
+        if (chi2 < bestChi2) {
+            bestChi2 = chi2;
+            result[0] = i;
+            result[1] = (int)(chi2 * 100);
+            result[2] = (int)(mTop_cand * 100);
+        }
+    }
+    return result;
+}
+
+// Gen-match a jet to a b-quark from top decay
+// Returns abs(mother pdgId) if matched (6 for top), 0 otherwise
+int jetGenOriginTop(int jetIdx,
+                    const Vec_s& Jet_genJetIdx,
+                    const Vec_f& GenJet_eta, const Vec_f& GenJet_phi,
+                    const Vec_f& GenPart_eta, const Vec_f& GenPart_phi,
+                    const Vec_i& GenPart_pdgId, const Vec_s& GenPart_genPartIdxMother,
+                    const Vec_i& GenPart_status) {
+
+    if (jetIdx < 0 || jetIdx >= (int)Jet_genJetIdx.size()) return 0;
+    int gji = Jet_genJetIdx[jetIdx];
+    if (gji < 0 || gji >= (int)GenJet_eta.size()) return 0;
+
+    float gjEta = GenJet_eta[gji];
+    float gjPhi = GenJet_phi[gji];
+
+    float bestDR2 = 0.16f; // dR < 0.4
+    int   bestMom = 0;
+
+    for (int ip = 0; ip < (int)GenPart_pdgId.size(); ip++) {
+        int apdg = std::abs(GenPart_pdgId[ip]);
+        if (apdg != 5) continue;  // b-quarks only
+        if (GenPart_status[ip] != 23 && GenPart_status[ip] != 71) continue;
+
+        int mi = GenPart_genPartIdxMother[ip];
+        if (mi < 0 || mi >= (int)GenPart_pdgId.size()) continue;
+        int amom = std::abs(GenPart_pdgId[mi]);
+        if (amom != 6) continue; // mother must be top
+
+        float deta = gjEta - GenPart_eta[ip];
+        float dphi = gjPhi - GenPart_phi[ip];
+        while (dphi >  M_PI) dphi -= 2*M_PI;
+        while (dphi < -M_PI) dphi += 2*M_PI;
+        float dr2 = deta*deta + dphi*dphi;
+
+        if (dr2 < bestDR2) {
+            bestDR2 = dr2;
+            bestMom = GenPart_pdgId[mi]; // signed: 6 (top) or -6 (antitop)
+        }
+    }
+    return bestMom;
+}
+
 float getPtCen(const TLorentzVector& mu1, const TLorentzVector& mu2,
 	       const TLorentzVector& VBF1Cand, const TLorentzVector& VBF2Cand ){
 
