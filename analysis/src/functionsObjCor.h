@@ -180,16 +180,44 @@ Vec_f computeJECcorrection(MyCorrections& corrSFs, const Vec_f& jet_pt, const Ve
   return new_jet;                                                                                                                                                                     
 }                                                                                                                                                                                   
 
-Vec_f computeJECuncertainties(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_eta){
+Vec_f computeJECuncertainties(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_eta, int doAk4 = 1){
   Vec_f new_jet_delta; new_jet_delta.resize(jet_pt.size());
-  int type = 0;
-  for (unsigned int idx = 0; idx < jet_pt.size(); ++idx) new_jet_delta[idx] = corrSFs.eval_jesUnc(jet_eta[idx], jet_pt[idx], type );
+  for (unsigned int idx = 0; idx < jet_pt.size(); ++idx) {
+    if (doAk4) new_jet_delta[idx] = corrSFs.eval_jesUnc(jet_eta[idx], jet_pt[idx], 0);
+    else new_jet_delta[idx] = corrSFs.eval_fatJesUnc(jet_eta[idx], jet_pt[idx]);
+  }
   return new_jet_delta;
+}
+
+// MET JES variation: returns {{MET_pt_dn, MET_phi_dn}, {MET_pt_up, MET_phi_up}} for Vary(["PuppiMET_pt","PuppiMET_phi"], ...)
+ROOT::VecOps::RVec<Vec_f> computeMETJESvar(float met_pt, float met_phi,
+                                           const Vec_f& jet_pt, const Vec_f& jet_jes_delta,
+                                           const Vec_f& jet_phi,
+                                           const Vec_f& jet_chEmEF, const Vec_f& jet_neEmEF)
+{
+  double metX = met_pt * std::cos(met_phi);
+  double metY = met_pt * std::sin(met_phi);
+
+  double dX = 0., dY = 0.;
+  for (unsigned int i = 0; i < jet_pt.size(); ++i) {
+    if (jet_chEmEF[i] + jet_neEmEF[i] >= 0.9f) continue;
+    double dpt = jet_pt[i] * jet_jes_delta[i];
+    dX += dpt * std::cos(jet_phi[i]);
+    dY += dpt * std::sin(jet_phi[i]);
+  }
+
+  double metX_up = metX - dX, metY_up = metY - dY;
+  double metX_dn = metX + dX, metY_dn = metY + dY;
+
+  return {
+    {static_cast<float>(std::hypot(metX_dn, metY_dn)), static_cast<float>(std::atan2(metY_dn, metX_dn))},
+    {static_cast<float>(std::hypot(metX_up, metY_up)), static_cast<float>(std::atan2(metY_up, metX_up))}
+  };
 }
 
 // central code in https://gitlab.cern.ch/cms-analysis/general/CMSJMECalculators/-/blob/main/src/JetVariationsCalculator.cc?ref_type=heads#L145
 //// need to to this after the JEC redefinition
-Vec_f computeJERcorrections(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_eta, const Vec_i& jet_genJetIdx, const Vec_f& GenJet_pt, const double rho, bool isData, UInt_t run, UInt_t lumi, ULong64_t event){
+Vec_f computeJERcorrections(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_eta, const Vec_i& jet_genJetIdx, const Vec_f& GenJet_pt, const double rho, bool isData, UInt_t run, UInt_t lumi, ULong64_t event, int variation = 0){
 
   if(isData) return jet_pt;
 
@@ -201,7 +229,8 @@ Vec_f computeJERcorrections(MyCorrections& corrSFs, const Vec_f& jet_pt, const V
   Vec_f new_jet_pt; new_jet_pt.resize(jet_pt.size());
 
   for (unsigned int idx = 0; idx < jet_pt.size(); ++idx) {
-    double s_jer = corrSFs.eval_jerSF(jet_eta[idx], jet_pt[idx]); // should include up and down variation
+    double s_jer = corrSFs.eval_jerSF(jet_eta[idx], jet_pt[idx]);
+    if (variation != 0) s_jer += variation * corrSFs.eval_jerUnc(jet_eta[idx], jet_pt[idx]);
     double pt_res_gen = corrSFs.eval_jerPtRes(jet_eta[idx], jet_pt[idx], rho);
     double sf = 1.0;
 
@@ -219,8 +248,6 @@ Vec_f computeJERcorrections(MyCorrections& corrSFs, const Vec_f& jet_pt, const V
     }
     // new jet pt
     new_jet_pt[idx] = jet_pt[idx] * sf;
-
-    //    std::cout << "new pt = " << new_jet_pt[idx] << " org pt = " << jet_pt[idx] << std::endl;
 
   }
 

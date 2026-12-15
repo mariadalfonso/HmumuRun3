@@ -42,4 +42,27 @@ Vec_f computeMUcorrection(const Vec_f& mu_pt, const Vec_f& mu_eta, const Vec_f& 
 
 }
 
+Vec_f computeMUscaleOnly(const Vec_f& mu_pt, const Vec_f& mu_eta, const Vec_f& mu_phi, const Vec_i& mu_charge, bool isData){
+  Vec_f new_mu(mu_pt.size());
+  for (unsigned int idx = 0; idx < mu_pt.size(); ++idx)
+    new_mu[idx] = pt_scale(isData, mu_pt[idx], mu_eta[idx], mu_phi[idx], mu_charge[idx]);
+  return new_mu;
+}
+
+Vec_f computeMUscaleVar(const Vec_f& mu_pt, const Vec_f& mu_eta, const Vec_f& mu_phi, const Vec_i& mu_charge, int variation){
+  Vec_f new_mu(mu_pt.size());
+  std::string updn = (variation > 0) ? "up" : "dn";
+  for (unsigned int idx = 0; idx < mu_pt.size(); ++idx)
+    new_mu[idx] = pt_scale_var(mu_pt[idx], mu_eta[idx], mu_phi[idx], mu_charge[idx], updn);
+  return new_mu;
+}
+
+Vec_f computeMUresolVar(const Vec_f& mu_pt_preresol, const Vec_f& mu_pt_corr, const Vec_f& mu_eta, int variation){
+  Vec_f new_mu(mu_pt_corr.size());
+  std::string updn = (variation > 0) ? "up" : "dn";
+  for (unsigned int idx = 0; idx < mu_pt_corr.size(); ++idx)
+    new_mu[idx] = pt_resol_var(mu_pt_preresol[idx], mu_pt_corr[idx], mu_eta[idx], updn);
+  return new_mu;
+}
+
 #endif

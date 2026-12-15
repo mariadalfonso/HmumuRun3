@@ -128,10 +128,8 @@ def callMVAlep(df, lep, weightfile, outputname):
 
     return df
 
-def dfwithSYST(df,year):
+def dfwithSYST(df,year,mc):
 
-#    strWPID="L"
-#    strWPISO="L"
     strWPID="M"
     strWPISO="T"
 
@@ -150,15 +148,24 @@ def dfwithSYST(df,year):
           .Define("SFmuon2_ISO_Dn",'corr_sf.eval_muonISOSF("{0}", "systdown", Muon2_eta, Muon2_rawpt, "{1}")'.format(year,strWPISO))
         )
 
-    if year=='12022' or year=='22022' or year=='12023' or year=='22023' or year=='2024':
-        df = (df.Define("SFpu_Nom",'corr_sf.eval_puSF(Pileup_nTrueInt,"nominal")')
-              .Define("SFpu_Up",'corr_sf.eval_puSF(Pileup_nTrueInt,"up")')
-              .Define("SFpu_Dn",'corr_sf.eval_puSF(Pileup_nTrueInt,"down")')
-        )
+    df = (df.Define("SFpu_Nom",'corr_sf.eval_puSF(Pileup_nTrueInt,"nominal")')
+          .Define("SFpu_Up",'corr_sf.eval_puSF(Pileup_nTrueInt,"up")')
+          .Define("SFpu_Dn",'corr_sf.eval_puSF(Pileup_nTrueInt,"down")')
+          )
 
-    dfFinal_withSF = (df.Define("w_allSF", "w*SFpu_Nom*SFmuon1_ID_Nom*SFmuon2_ID_Nom*SFmuon1_ISO_Nom*SFmuon2_ISO_Nom"))
+    # group per source — Vary propagates through to w_allSF
+    df = (df.Define("w_muID",  "SFmuon1_ID_Nom  * SFmuon2_ID_Nom")
+            .Define("w_muISO", "SFmuon1_ISO_Nom * SFmuon2_ISO_Nom")
+          )
 
-    return dfFinal_withSF
+    if (doSyst and mc>=0 and mc<20):
+        df = df.Vary("w_muID",  "ROOT::RVecD{SFmuon1_ID_Dn *SFmuon2_ID_Dn,  SFmuon1_ID_Up *SFmuon2_ID_Up}",  variationTags=["dn","up"], variationName="MuonID")
+        df = df.Vary("w_muISO", "ROOT::RVecD{SFmuon1_ISO_Dn*SFmuon2_ISO_Dn, SFmuon1_ISO_Up*SFmuon2_ISO_Up}", variationTags=["dn","up"], variationName="MuonISO")
+        df = df.Vary("SFpu_Nom","ROOT::RVecD{SFpu_Dn, SFpu_Up}", variationTags=["dn","up"], variationName="PU")
+
+    df = df.Define("w_allSF", "w * SFpu_Nom * w_muID * w_muISO")
+
+    return df
 
 def doCategories(df,mc,year):
 
@@ -538,7 +545,7 @@ def doCategories(df,mc,year):
              .Define("Lepton_Eta","isEle ? Electron_eta[idx_goodEls[0]]: isMu ? Muon_eta[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_eta[idx_goodEls[0]]: Muon_eta[goodMuons][idxExtraMu[0]]) : -10 ")
              .Define("Lepton_Phi","isEle ? Electron_phi[idx_goodEls[0]]: isMu ? Muon_phi[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_phi[idx_goodEls[0]]: Muon_phi[goodMuons][idxExtraMu[0]]) : -99 ")
              .Define("Lepton_charge","isEle ? Electron_charge[idx_goodEls[0]]: isMu ? Muon_charge[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_charge[idx_goodEls[0]]: Muon_charge[goodMuons][idxExtraMu[0]]) : -99 ")
-            .Define("Lepton_promptMVA","isEle ? Electron_promptMVA[idx_goodEls[0]]: isMu ? Muon_promptMVA[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_promptMVA[idx_goodEls[0]]: Muon_promptMVA[goodMuons][idxExtraMu[0]]) : -1 ")
+             .Define("Lepton_promptMVA","isEle ? Electron_promptMVA[idx_goodEls[0]]: isMu ? Muon_promptMVA[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_promptMVA[idx_goodEls[0]]: Muon_promptMVA[goodMuons][idxExtraMu[0]]) : -1 ")
              .Define("Lepton_sip3d","isEle ? Electron_sip3d[idx_goodEls[0]]: isMu ? Muon_sip3d[goodMuons][idxExtraMu[0]]: is1Ele1Mu ? (isEleLead ? Electron_sip3d[idx_goodEls[0]]: Muon_sip3d[goodMuons][idxExtraMu[0]]) :  -1 ")
              .Define("mt","(isEle or isMu or is1Ele1Mu) ? mt(Lepton_Pt, Lepton_Phi, PuppiMET_pt, PuppiMET_phi): -1 ")
              #
@@ -805,6 +812,51 @@ def doCategories(df,mc,year):
 
     return df
 
+def prepareJMEobj(df, year, mc):
+
+    # Jet_muonSubtrDeltaPhi exists from NanoAODv15 (2024+) only; for v12 (2022/2023)
+    # take the muon-subtracted jet direction to be the jet direction
+    if "Jet_muonSubtrDeltaPhi" not in {str(c) for c in df.GetColumnNames()}:
+        df = df.Define("Jet_muonSubtrDeltaPhi", "ROOT::RVecF(Jet_pt.size(), 0.f)")
+
+    # recompute MET after JEC corrections, need to run before the Jet_pt redefine so that it picks what stored in nano
+    df = df.Define("METvars",'computeMETforJECcorrection(corr_sf, RawPuppiMET_pt, RawPuppiMET_phi, Jet_chEmEF, Jet_neEmEF, Jet_muonSubtrFactor, Jet_muonSubtrDeltaPhi, Jet_pt, Jet_rawFactor, Jet_eta, Jet_phi, Jet_area, rho, run, isData, "{0}","{1}")'.format(year,mc))
+    df = df.Redefine("PuppiMET_pt","METvars.first")
+    df = df.Redefine("PuppiMET_phi","METvars.second")
+#        df = df.Define("PuppiMET_pt_new","METvars.first")
+#        df = df.Define("PuppiMET_phi_new","METvars.second")
+
+    # store rawJet for the plots
+    df = df.Define("Jet_rawpt","Jet_pt*(1.0f - Jet_rawFactor)")
+
+    # apply JEC AK4 and AK8
+    df = df.Redefine("Jet_pt",'computeJECcorrection(corr_sf, Jet_pt, Jet_rawFactor, Jet_eta, Jet_phi, Jet_area, rho, run, isData, "{0}","{1}",1)'.format(year,mc))
+    df = df.Redefine("FatJet_pt",'computeJECcorrection(corr_sf, FatJet_pt, FatJet_rawFactor, FatJet_eta, FatJet_phi, FatJet_area, rho, run, isData, "{0}","{1}",0)'.format(year,mc))
+
+    # compute JES delta on JEC-corrected pT (before JER)
+    if (doSyst and mc>=0 and mc <20):
+        df = df.Define("Jet_jes_delta",    'computeJECuncertainties(corr_sf, Jet_pt, Jet_eta, 1)')
+        df = df.Define("FatJet_jes_delta", 'computeJECuncertainties(corr_sf, FatJet_pt, FatJet_eta, 0)')
+
+    # apply JER to AK4
+    if mc>=0:
+        df = df.Define("Jet_pt_preJER", "Jet_pt")
+        df = df.Redefine("Jet_pt",'computeJERcorrections(corr_sf, Jet_pt, Jet_eta, Jet_genJetIdx, GenJet_pt, rho, isData, run, luminosityBlock, event)')
+
+    # all Vary calls after all Redefines
+    if (doSyst and mc>=0 and mc <20):
+	df = df.Vary("Jet_pt",    "ROOT::RVec<ROOT::RVecF>{Jet_pt*(1.f-Jet_jes_delta), Jet_pt*(1.f+Jet_jes_delta)}", variationTags=["dn","up"], variationName="JES")
+        df = df.Vary("FatJet_pt", "ROOT::RVec<ROOT::RVecF>{FatJet_pt*(1.f-FatJet_jes_delta), FatJet_pt*(1.f+FatJet_jes_delta)}", variationTags=["dn","up"], variationName="JES")
+        df = df.Vary(["PuppiMET_pt", "PuppiMET_phi"],'computeMETJESvar(PuppiMET_pt, PuppiMET_phi, Jet_pt, Jet_jes_delta, Jet_phi, Jet_chEmEF, Jet_neEmEF)', variationTags=["dn","up"], variationName="JES")
+        df = df.Vary("Jet_pt",
+                     'ROOT::RVec<ROOT::RVecF>{'
+                     'computeJERcorrections(corr_sf, Jet_pt_preJER, Jet_eta, Jet_genJetIdx, GenJet_pt, rho, isData, run, luminosityBlock, event, -1),'
+                     'computeJERcorrections(corr_sf, Jet_pt_preJER, Jet_eta, Jet_genJetIdx, GenJet_pt, rho, isData, run, luminosityBlock, event,  1)'
+                     '}', variationTags=["dn","up"], variationName="JER")
+
+    return df
+
+
 def objScaleSmear(df, year, mc):
 
     df = df.Redefine("Electron_eta","Electron_eta + Electron_deltaEtaSC")
@@ -843,29 +895,29 @@ def objScaleSmear(df, year, mc):
 
     if year in ["12022", "22022", "12023", "22023", "2024", "2025", "2026"]:
 
-        # Jet_muonSubtrDeltaPhi exists from NanoAODv15 (2024+) only; for v12 (2022/2023)
-        # take the muon-subtracted jet direction to be the jet direction
-        if "Jet_muonSubtrDeltaPhi" not in {str(c) for c in df.GetColumnNames()}:
-            df = df.Define("Jet_muonSubtrDeltaPhi", "ROOT::RVecF(Jet_pt.size(), 0.f)")
-
-        # recompute MET after JEC corrections, need to run before the Jet_pt redefine so that it picks what stored in nano
-        df = df.Define("METvars",'computeMETforJECcorrection(corr_sf, RawPuppiMET_pt, RawPuppiMET_phi, Jet_chEmEF, Jet_neEmEF, Jet_muonSubtrFactor, Jet_muonSubtrDeltaPhi, Jet_pt, Jet_rawFactor, Jet_eta, Jet_phi, Jet_area, rho, run, isData, "{0}","{1}")'.format(year,mc))
-        df = df.Redefine("PuppiMET_pt","METvars.first")
-        df = df.Redefine("PuppiMET_phi","METvars.second")
-
-        # apply JEC AK4 and AK8
-        df = df.Redefine("Jet_pt",'computeJECcorrection(corr_sf, Jet_pt, Jet_rawFactor, Jet_eta, Jet_phi, Jet_area, rho, run, isData, "{0}","{1}",1)'.format(year,mc))
-        df = df.Redefine("FatJet_pt",'computeJECcorrection(corr_sf, FatJet_pt, FatJet_rawFactor, FatJet_eta, FatJet_phi, FatJet_area, rho, run, isData, "{0}","{1}",0)'.format(year,mc))
-
-        # apply JER to AK4
-        if mc>=0:
-            df = df.Redefine("Jet_pt",'computeJERcorrections(corr_sf, Jet_pt, Jet_eta, Jet_genJetIdx, GenJet_pt, rho, isData, run, luminosityBlock, event)')
+        df = prepareJMEobj(df, year, mc)
 
         # get the EGM scale
         df = df.Redefine("Electron_pt",'computeEleSSCorrection(corr_sf, Electron_pt, Electron_eta, Electron_r9, Electron_seedGain, event, run, isData, "{0}")'.format(year))
 
-    if year in ["12022", "22022", "12023", "22023", "2024", "2025", "2026"]:
-        df = df.Redefine("Muon_bsConstrainedPt",'computeMUcorrection(Muon_bsConstrainedPt, Muon_eta, Muon_phi, Muon_charge, Muon_nTrackerLayers, isData, event, luminosityBlock)')
+        # save scale-only pT for resolution variation
+        df = df.Define("Muon_pt_scaleOnly", 'computeMUscaleOnly(Muon_bsConstrainedPt, Muon_eta, Muon_phi, Muon_charge, isData)')
+        # apply full correction (scale + resolution)
+        df = df.Redefine("Muon_bsConstrainedPt", 'computeMUcorrection(Muon_bsConstrainedPt, Muon_eta, Muon_phi, Muon_charge, Muon_nTrackerLayers, isData, event, luminosityBlock)')
+
+        if (doSyst and mc>=0 and mc <20):
+            # scale variation
+            df = df.Vary("Muon_bsConstrainedPt",
+                         'ROOT::RVec<ROOT::RVecF>{'
+                         'computeMUscaleVar(Muon_bsConstrainedPt, Muon_eta, Muon_phi, Muon_charge, -1),'
+                         'computeMUscaleVar(Muon_bsConstrainedPt, Muon_eta, Muon_phi, Muon_charge,  1)'
+                         '}', variationTags=["dn","up"], variationName="MuScale")
+            # resolution variation
+            df = df.Vary("Muon_bsConstrainedPt",
+                         'ROOT::RVec<ROOT::RVecF>{'
+                         'computeMUresolVar(Muon_pt_scaleOnly, Muon_bsConstrainedPt, Muon_eta, -1),'
+                         'computeMUresolVar(Muon_pt_scaleOnly, Muon_bsConstrainedPt, Muon_eta,  1)'
+                         '}', variationTags=["dn","up"], variationName="MuResol")
 
 #    if year in ["12022", "22022","12023", "22023"]:
 #        df = df.Redefine("Jet_btagRobustParTAK4B","reshapeBTVdiscr(corr_sf, Jet_btagRobustParTAK4B, Jet_partonFlavour, Jet_eta, Jet_pt, isData)")
@@ -967,7 +1019,7 @@ def analysis(files,year,mc,sumW):
     ## FSR and muonBeamSpot also for Z ?
     ## check the FSR for electrons
 
-    if (isData == "false"):
+    if mc>=0 and mc<20: # do only for signal
         df = dfwithSYST(df,year)
     else:
         df = df.Define("w_allSF", "w")
@@ -978,27 +1030,11 @@ def analysis(files,year,mc,sumW):
         report = df.Report()
         report.Print()
 
-    if False:
+    if doSyst and mc>=0 and mc<20: # do only for signal
         print("writing histograms")
         hists = {
-            "HiggsCandMass": {"name":"HiggsCandMass","title":"M(mu1,mu2); M(mu1,mu2) (GeV);N_{Events}","bin":250,"xmin":50.,"xmax":300.},
-            "HiggsCandCorrMass": {"name":"HiggsCandCorrMass","title":"M(mu1,mu2,fsr); M(mu1,mu2,fsr) (GeV);N_{Events}","bin":250,"xmin":50.,"xmax":300.},
-            "HiggsCandCorrPt": {"name":"HiggsCandCorrPt","title":"p_{T}(mu1,mu2,fsr); p_{T}(mu1,mu2,fsr) (GeV);N_{Events}","bin":250,"xmin":0.,"xmax":250.},
-#            "FsrPH_pt": {"name":"FsrPH_pt","title":"FSR0; FSR (GeV);N_{Events}","bin":200,"xmin":0.,"xmax":20.},
-#            "FsrPH_pt_ratio0": {"name":"FsrPH_pt_ratio0","title":"FSR_ratio0; FSR/p_{T}(mu1) (GeV);N_{Events}","bin":100,"xmin":0.,"xmax":10.},
-#            "PuppiMET_pt": {"name":"PuppiMET_pt","title":"PuppiMET_pt; PuppiMET (GeV);N_{Events}","bin":300,"xmin":0.,"xmax":300.},
+            "HiggsCandCorrMass": {"name":"HiggsCandCorrMass","title":"M(mu1,mu2,fsr); M(mu1,mu2,fsr) (GeV);N_{Events}","bin":130,"xmin":70.,"xmax":200.},
         }
-
-        histsVBF = {
-            "Mjj": {"name":"Mjj","title":"M(VBFjet,VBFjet); M(VBFjet,VBFjet) (GeV);N_{Events}","bin":250,"xmin":0.,"xmax":1000},
-            "RPt": {"name":"RPt","title":"RPt; RPt;N_{Events}","bin":100,"xmin":0.,"xmax":1},
-            "jetVBF1_Pt":  {"name":"jetVBF1_Pt","title":"jetVBF1_Pt; p_{T}^{VBFjet} (GeV);N_{Events}","bin":100,"xmin":0.,"xmax":500.},
-            "jetVBF2_Pt":  {"name":"jetVBF2_Pt","title":"jetVBF2_Pt; p_{T}^{VBFjet} (GeV);N_{Events}","bin":100,"xmin":0.,"xmax":500.},
-            "ZepVar":  {"name":"ZepVar","title":"ZepVar; ZepVar;N_{Events}","bin":100,"xmin":0.,"xmax":2.},
-            ##
-        }
-
-        if mode == "isVBF": hists.update(histsVBF)
 
         histos = []
         for h in hists:
@@ -1007,6 +1043,13 @@ def analysis(files,year,mc,sumW):
             h1d = df.Histo1D(model1d, hists[h]["name"],"w_allSF")
             histos.append(h1d)
 
+            hx = ROOT.RDF.Experimental.VariationsFor(h1d)
+            for key in hx.GetKeys():
+                if key == "nominal": continue
+                hx[key].SetName(hists[h]["name"] + ":" + key)
+                histos.append(hx[key])
+
+            '''
             for h in histos:
                 canv = ROOT.TCanvas("stackcanvas","Stack canvas",800,800)
                 canv.SetLogy()
@@ -1022,6 +1065,7 @@ def analysis(files,year,mc,sumW):
                 if mc==100: canv.SaveAs(dirPlots+h.GetName()+"_DY.png")
                 if mc==20: canv.SaveAs(dirPlots+h.GetName()+"_Zg_VBF.png")
                 if mc==21: canv.SaveAs(dirPlots+h.GetName()+"_Zg_ggH.png")
+            '''
 
         if mode not in mode_map:
             raise ValueError(f"Unknown mode: {mode}")
