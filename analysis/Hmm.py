@@ -99,6 +99,22 @@ def callMVAclassification(df):
 
     return dfWithMVA
 
+MVA_map_had = {
+    "isVhad":  ("MVA/output/resolvedW_matching_model_dec.root", "bdt_resolvedW", "discrWThad"),
+    "isTThad": ("MVA/output/resolvedTop_matching_model_dec.root", "bdt_resolvedTop", "discrTopThad"),
+}
+
+
+def callMVAhad(df, mvaKey=None):
+    key = mvaKey if mvaKey else mode
+    fileName, modelname, colname = MVA_map_had[key]
+    tmva_helper = helper_tmva.TMVAHelperXGB(fileName, modelname)
+    print(tmva_helper.variables)
+    dfWithMVA = tmva_helper.run_inference(df, colname)
+    return dfWithMVA
+
+
+
 def callMVAlep(df, lep, weightfile, outputname):
 
     MVAweights = weightfile
@@ -346,25 +362,78 @@ def doCategories(df,mc,year):
 
     elif mode == "isVhad":
 
+        df= (df.Define("goodJetsAll","{}".format(JETStrk))
+             .Define("nGoodJetsAll","Sum(goodJetsAll)*1.0f")
+             )
+
         df= (df.Define("fatjet_muon_clean","fatJetMask(FatJet_muonIdx3SJ, index_Mu[0], index_Mu[1])")   # FatJet_muonIdx3SJ is broken not use
              .Define("dR2fatjetH_mask","deltaRMask((Muon1Vec+Muon2Vec).Eta(),(Muon1Vec+Muon2Vec).Phi(),FatJet_eta,FatJet_phi)")
              .Define("dR2fatjetMu1_mask","deltaRMask((Muon1Vec).Eta(),(Muon1Vec).Phi(),FatJet_eta,FatJet_phi)")
              .Define("dR2fatjetMu2_mask","deltaRMask((Muon2Vec).Eta(),(Muon2Vec).Phi(),FatJet_eta,FatJet_phi)")
              .Define("goodWjj","{}".format(selections["GOODboson"]))
-             .Filter("Sum(goodWjj)>0","at least one W jet")
-             # pick first W jet
-             .Define("goodWjj_idx", "Nonzero(goodWjj)[0]")             
-             .Define("goodWjj_mass", "FatJet_particleNet_massCorr[goodWjj_idx] * FatJet_mass[goodWjj_idx]")
-             .Define("goodWjj_discr", "FatJet_particleNetWithMass_WvsQCD[goodWjj_idx]")
-             .Define("goodWjj_pt", "FatJet_pt[goodWjj_idx]")
-             .Define("goodWjj_eta", "FatJet_eta[goodWjj_idx]")
-             .Define("goodWjj_phi", "FatJet_phi[goodWjj_idx]")
+             .Define("hasFatJetW","(bool)(Sum(goodWjj)>0)")
+             .Define("goodWjj_idx", "hasFatJetW ? (int)Nonzero(goodWjj)[0] : -1")
+             )
+
+        # resolved W->jj: best AK4 pair matching m_W (must come before goodWjj_mass etc. which use it as fallback)
+        df= (df.Define("resolvedWjj_result","getResolvedWjj(Jet_pt, Jet_eta, Jet_phi, Jet_mass, goodJetsAll)")
+             .Define("resolvedWjj_idx0","resolvedWjj_result[0]")
+             .Define("resolvedWjj_idx1","resolvedWjj_result[1]")
+             .Define("resolvedWjj_chi2","resolvedWjj_result[2]>=0 ? (float)resolvedWjj_result[2]/100.f : 999.f")
+             .Define("resolvedWVec", "resolvedWjj_idx0>=0 ? "
+                     "MakeTLV(Jet_pt[resolvedWjj_idx0], Jet_eta[resolvedWjj_idx0], Jet_phi[resolvedWjj_idx0], Jet_mass[resolvedWjj_idx0]) + "
+                     "MakeTLV(Jet_pt[resolvedWjj_idx1], Jet_eta[resolvedWjj_idx1], Jet_phi[resolvedWjj_idx1], Jet_mass[resolvedWjj_idx1]) : TLorentzVector()")
+             .Define("resolvedWjj_mass","(float)resolvedWVec.M()")
+             .Define("resolvedWjj_dR","resolvedWjj_idx0>=0 ? (float)ROOT::VecOps::DeltaR("
+                     "Jet_eta[resolvedWjj_idx0], Jet_eta[resolvedWjj_idx1],"
+                     "Jet_phi[resolvedWjj_idx0], Jet_phi[resolvedWjj_idx1]) : -1.f")
+             .Define("resolvedWjj_dEta","resolvedWjj_idx0>=0 ? "
+                     "(float)abs(Jet_eta[resolvedWjj_idx0]-Jet_eta[resolvedWjj_idx1]) : -1.f")
+             .Define("resolvedWjj_dPhi","resolvedWjj_idx0>=0 ? "
+                     "(float)deltaPhi(Jet_phi[resolvedWjj_idx0],Jet_phi[resolvedWjj_idx1]) : -99")
+             .Define("resolvedWjj_pt0","resolvedWjj_idx0>=0 ? (float)Jet_pt[resolvedWjj_idx0] : -1.f")
+             .Define("resolvedWjj_pt1","resolvedWjj_idx1>=0 ? (float)Jet_pt[resolvedWjj_idx1] : -1.f")
+             .Define("hasResolvedW","!hasFatJetW && resolvedWjj_idx0>=0")
+             )
+
+        # boosted/resolved unified variables (resolved columns now available as fallback)
+        df= (df.Define("goodWjj_mass", "hasFatJetW ? FatJet_particleNet_massCorr[goodWjj_idx] * FatJet_mass[goodWjj_idx] : resolvedWjj_mass")
+             .Define("goodWjj_discr", "hasFatJetW ? FatJet_particleNetWithMass_WvsQCD[goodWjj_idx] : -1.f")
+             .Define("goodWjj_pt",  "hasFatJetW ? FatJet_pt[goodWjj_idx]  : (float)resolvedWVec.Pt()")
+             .Define("goodWjj_eta", "hasFatJetW ? FatJet_eta[goodWjj_idx] : (float)resolvedWVec.Eta()")
+             .Define("goodWjj_phi", "hasFatJetW ? FatJet_phi[goodWjj_idx] : (float)resolvedWVec.Phi()")
              .Define("dEtaWjjH","abs((Muon1Vec+Muon2Vec).Eta()-goodWjj_eta)")
              .Define("dPhiWjjH","deltaPhi((Muon1Vec+Muon2Vec).Phi(),goodWjj_phi)")
-             .Define("RPt","getRpt(Muon1Vec, Muon2Vec, MakeTLV(goodWjj_pt,goodWjj_eta,goodWjj_phi,FatJet_mass[goodWjj_idx]), TLorentzVector())")
-             .Define("goodJetsAll","{}".format(JETStrk))
-             .Define("nGoodJetsAll","Sum(goodJetsAll)*1.0f")
+             .Define("RPt","getRpt(Muon1Vec, Muon2Vec, MakeTLV(goodWjj_pt,goodWjj_eta,goodWjj_phi,goodWjj_mass), TLorentzVector())")
              )
+
+        df = callMVAhad(df)
+        df = df.Redefine("discrWThad","hasResolvedW ? discrWThad : -1.f")
+        df = (df.Filter("(hasFatJetW && (Muon1Vec+Muon2Vec).Pt()>100) || hasResolvedW","at least one W (boosted or resolved)") # can add the cut on the chi2(or Mass) and discrWThad > 0.5
+              .Define("category","hasResolvedW ? 1 : hasFatJetW ? 2 : -1.f")
+              )
+
+        if mc>0:
+            df = (df.Define("resolvedW_jet1_genJetIdx",
+                            "resolvedWjj_idx0>=0 ? (int)Jet_genJetIdx[resolvedWjj_idx0] : -1")
+                  .Define("resolvedW_jet2_genJetIdx",
+                          "resolvedWjj_idx1>=0 ? (int)Jet_genJetIdx[resolvedWjj_idx1] : -1")
+                  .Define("resolvedW_jet1_partonFlavour",
+                          "resolvedWjj_idx0>=0 ? (int)Jet_partonFlavour[resolvedWjj_idx0] : 0")
+                  .Define("resolvedW_jet2_partonFlavour",
+                          "resolvedWjj_idx1>=0 ? (int)Jet_partonFlavour[resolvedWjj_idx1] : 0")
+                  .Define("resolvedW_jet1_genVmom",
+                          "resolvedWjj_idx0>=0 ? jetGenOriginV(resolvedWjj_idx0, Jet_genJetIdx,"
+                          " GenJet_eta, GenJet_phi,"
+                          " GenPart_eta, GenPart_phi, GenPart_pdgId, GenPart_genPartIdxMother, GenPart_status) : 0")
+                  .Define("resolvedW_jet2_genVmom",
+                          "resolvedWjj_idx1>=0 ? jetGenOriginV(resolvedWjj_idx1, Jet_genJetIdx,"
+                          " GenJet_eta, GenJet_phi,"
+                          " GenPart_eta, GenPart_phi, GenPart_pdgId, GenPart_genPartIdxMother, GenPart_status) : 0")
+                  .Define("resolvedW_genMatched",
+                          "(abs(resolvedW_jet1_genVmom)==24 || abs(resolvedW_jet1_genVmom)==23)"
+                          " && resolvedW_jet1_genVmom==resolvedW_jet2_genVmom")
+                  )
 
     elif mode == "isVlep":
 
@@ -519,6 +588,7 @@ def doCategories(df,mc,year):
 
     elif mode == "isTThad":
 
+
         myTOP = "FatJet_pt>400 && FatJet_particleNetWithMass_TvsQCD> 0.75 && FatJet_particleNet_massCorr*FatJet_mass>(175-80) && FatJet_particleNet_massCorr*FatJet_mass<(175+80) && dR2fatjetH_mask && dR2fatjetMu1_mask && dR2fatjetMu2_mask"
         myW = "FatJet_pt>200 && FatJet_pt<400 && FatJet_particleNetWithMass_WvsQCD> 0.75 && FatJet_particleNet_massCorr*FatJet_mass>(80-40) && FatJet_particleNet_massCorr*FatJet_mass<(80+40) && dR2fatjetH_mask && dR2fatjetMu1_mask && dR2fatjetMu2_mask"
         n_top = f"Sum({myTOP})"
@@ -542,26 +612,90 @@ def doCategories(df,mc,year):
              .Define("goodTOP","{}".format(myTOP)).Define("goodTOP_idx", "Nonzero(goodTOP)[0]")
              .Define("category", f"(int)({expr})")
              .Filter("category > 0", "Has valid category")
+             ####
              .Define("goodJetsAll","{}".format(JETStrk))
              .Define("nGoodJetsAll","Sum(goodJetsAll)*1.0f")
+             .Filter("category==1 || category==2 || (category==3 && Sum(goodJetsAll)>2)")
+             ##### for category 1 and 2
+             .Define("WTopJetMass","(category==1) ? (FatJet_particleNet_massCorr[goodTOP_idx]*FatJet_mass[goodTOP_idx]): (category==2) ? (FatJet_particleNet_massCorr[goodW_idx]*FatJet_mass[goodW_idx]): 0.f")
+             .Define("WTopJetDiscr","(category==1) ? (FatJet_particleNetWithMass_TvsQCD[goodTOP_idx]): (category==2) ? (FatJet_particleNetWithMass_WvsQCD[goodW_idx]): 0.f")
+             .Define("WTopJetPt","(category==1) ? (float)FatJet_pt[goodTOP_idx]: (category==2) ? (float)FatJet_pt[goodW_idx]: 0.f")
+             .Define("WTopJetEta","(category==1) ? (float)FatJet_eta[goodTOP_idx]: (category==2) ? (float)FatJet_eta[goodW_idx]: 0.f")
+             .Define("WTopJetPhi","(category==1) ? (float)FatJet_phi[goodTOP_idx]: (category==2) ? (float)FatJet_phi[goodW_idx]: 0.f")
+             ##### for category 3
+             .Define("TopMassReco","category==3 ? bestTopMass(Jet_pt[goodJetsAll],Jet_eta[goodJetsAll],Jet_phi[goodJetsAll]): -1.")
+             .Define("TopPairChi2","category==3 ? topPairChi2(Jet_pt[goodJetsAll], Jet_eta[goodJetsAll], Jet_phi[goodJetsAll]): -1.")
+             # resolved W->jj + b->top for category 3
+             .Define("resolvedWjj_result","category==3 ? getResolvedWjj(Jet_pt, Jet_eta, Jet_phi, Jet_mass, goodJetsAll) : ROOT::VecOps::RVec<int>{-1,-1,-1}")
+             .Define("resolvedWjj_idx0","resolvedWjj_result[0]")
+             .Define("resolvedWjj_idx1","resolvedWjj_result[1]")
+             .Define("resolvedWjj_chi2","resolvedWjj_result[2]>=0 ? (float)resolvedWjj_result[2]/100.f : 999.f")
+             .Define("resolvedWVec", "resolvedWjj_idx0>=0 ? "
+                     "MakeTLV(Jet_pt[resolvedWjj_idx0], Jet_eta[resolvedWjj_idx0], Jet_phi[resolvedWjj_idx0], Jet_mass[resolvedWjj_idx0]) + "
+                     "MakeTLV(Jet_pt[resolvedWjj_idx1], Jet_eta[resolvedWjj_idx1], Jet_phi[resolvedWjj_idx1], Jet_mass[resolvedWjj_idx1]) : TLorentzVector()")
+             .Define("resolvedWjj_mass","(float)resolvedWVec.M()")
+             .Define("resolvedWjj_pt",  "(float)resolvedWVec.Pt()")
+             .Define("resolvedWjj_dR","resolvedWjj_idx0>=0 ? (float)ROOT::VecOps::DeltaR("
+                     "Jet_eta[resolvedWjj_idx0], Jet_eta[resolvedWjj_idx1],"
+                     "Jet_phi[resolvedWjj_idx0], Jet_phi[resolvedWjj_idx1]) : -1.f")
+             .Define("resolvedWjj_dEta","resolvedWjj_idx0>=0 ? "
+                     "(float)abs(Jet_eta[resolvedWjj_idx0]-Jet_eta[resolvedWjj_idx1]) : -1.f")
+             .Define("resolvedWjj_dPhi","resolvedWjj_idx0>=0 ? "
+                     "(float)deltaPhi(Jet_phi[resolvedWjj_idx0],Jet_phi[resolvedWjj_idx1]) : -99")
+             .Define("resolvedWjj_pt0","resolvedWjj_idx0>=0 ? (float)Jet_pt[resolvedWjj_idx0] : -1.f")
+             .Define("resolvedWjj_pt1","resolvedWjj_idx1>=0 ? (float)Jet_pt[resolvedWjj_idx1] : -1.f")
+             .Define("resolvedWjj_btag0","resolvedWjj_idx0>=0 ? (float)Jet_btagPNetB[resolvedWjj_idx0] : -1.f")
+             .Define("resolvedWjj_btag1","resolvedWjj_idx1>=0 ? (float)Jet_btagPNetB[resolvedWjj_idx1] : -1.f")
+             # top reconstruction: W candidate + best b-jet
+             .Define("resolvedTop_result",f"category==3 ? getResolvedTop(resolvedWjj_idx0, resolvedWjj_idx1,"
+                     "Jet_pt, Jet_eta, Jet_phi, Jet_mass, goodJetsAll,"
+                     f"Jet_btagPNetB, {btagPNetBM[year]}f) : ROOT::VecOps::RVec<int>{{-1,-1,-1}}")
+             .Define("resolvedTop_bIdx","resolvedTop_result[0]")
+             .Define("resolvedTop_chi2","resolvedTop_result[1]>=0 ? (float)resolvedTop_result[1]/100.f : 999.f")
+             .Define("resolvedTop_mass","resolvedTop_result[2]>=0 ? (float)resolvedTop_result[2]/100.f : -1.f")
+             .Define("resolvedTop_bPt","resolvedTop_bIdx>=0 ? (float)Jet_pt[resolvedTop_bIdx] : -1.f")
+             .Define("resolvedTop_bEta","resolvedTop_bIdx>=0 ? (float)Jet_eta[resolvedTop_bIdx] : -99.f")
+             .Define("resolvedTop_bBtag","resolvedTop_bIdx>=0 ? (float)Jet_btagPNetB[resolvedTop_bIdx] : -1.f")
+             .Define("resolvedTop_dRWb","resolvedTop_bIdx>=0 ? (float)ROOT::VecOps::DeltaR("
+                     "(float)resolvedWVec.Eta(), Jet_eta[resolvedTop_bIdx],"
+                     "(float)resolvedWVec.Phi(), Jet_phi[resolvedTop_bIdx]) : -1.f")
+             .Define("resolvedTop_dEtaWb","resolvedTop_bIdx>=0 ? "
+                     "(float)abs(resolvedWVec.Eta() - Jet_eta[resolvedTop_bIdx]) : -1.f")
+             .Define("resolvedTop_dPhiWb","resolvedTop_bIdx>=0 ? "
+                     "(float)deltaPhi((float)resolvedWVec.Phi(), Jet_phi[resolvedTop_bIdx]) : -99.f")
+             .Define("resolvedTopVec","resolvedTop_bIdx>=0 ? "
+                     "resolvedWVec + MakeTLV(Jet_pt[resolvedTop_bIdx], Jet_eta[resolvedTop_bIdx],"
+                     "Jet_phi[resolvedTop_bIdx], Jet_mass[resolvedTop_bIdx]) : TLorentzVector()")
+             .Define("resolvedTop_pt","(float)resolvedTopVec.Pt()")
+             .Define("hasResolvedTop","category==3 && resolvedWjj_idx0>=0 && resolvedTop_bIdx>=0")
+             .Define("nBMJets","Sum(BJETS)*1.0f")
+             )
+
+        df = callMVAhad(df)
+        df = df.Redefine("discrTopThad","hasResolvedTop ? discrTopThad : -1.f")
+
+        # GENERIC variebles to add later in the MVA
+        df = (df.Define("MetVec", "MakeTLV(PuppiMET_pt,0,PuppiMET_phi,0)")
+             .Define("MetBisectorProj","metBisectorProjection(Muon1Vec, Muon2Vec, MetVec)")
+             .Define("dPhiMETH","deltaPhi((Muon1Vec+Muon2Vec).Phi(),PuppiMET_phi)")
+             #
+             .Define("goodTopjj_mass", "(category==1||category==2) ? WTopJetMass : resolvedTop_mass")
+             .Define("goodTopjj_discr", "(category==1||category==2) ? WTopJetDiscr : hasResolvedTop ? discrTopThad : -1.f")
+             .Define("goodTopjj_pt",  "(category==1||category==2) ? WTopJetPt  : hasResolvedTop ? (float)resolvedTopVec.Pt() : -1.f")
+             .Define("goodTopjj_eta", "(category==1||category==2) ? WTopJetEta : hasResolvedTop ? (float)resolvedTopVec.Eta() : -99.f")
+             .Define("goodTopjj_phi", "(category==1||category==2) ? WTopJetPhi : hasResolvedTop ? (float)resolvedTopVec.Phi() : -99.f")
+             .Define("dEtaTopjjH","abs((Muon1Vec+Muon2Vec).Eta()-goodTopjj_eta)")
+             .Define("dPhiTopjjH","deltaPhi((Muon1Vec+Muon2Vec).Phi(),goodTopjj_phi)")
+             .Define("RPt","getRpt(Muon1Vec, Muon2Vec, MakeTLV(goodTopjj_pt,goodTopjj_eta,goodTopjj_phi,goodTopjj_mass), TLorentzVector())")
+              #
+             .Define("dEta_j1j2","abs(Jet_eta[goodJetsAll][0]-Jet_eta[goodJetsAll][1])")
              .Define("hardestGoodJet_idx","hardest_pt_idx(Jet_pt[goodJetsAll])")
              .Define("Jet1_Pt","hardestGoodJet_idx>=0 ? Jet_pt[goodJetsAll][hardestGoodJet_idx] : -999.f")
              .Define("Jet1_Eta","hardestGoodJet_idx>=0 ? Jet_eta[goodJetsAll][hardestGoodJet_idx] : -999.f")
              .Define("JetAll_Eta","Jet_eta[goodJetsAll]")
              .Define("HT", "ROOT::VecOps::Sum(Jet_pt[goodJetsAll])")
              .Define("Centrality","(HT>0) ? HT / Sum(sqrt(Jet_pt[goodJetsAll]*Jet_pt[goodJetsAll]*cosh(Jet_eta[goodJetsAll])*cosh(Jet_eta[goodJetsAll]))) : -1")
-             .Filter("category==1 || category==2 || (category==3 && Jet1_Pt>50 && Sum(goodJetsAll)>4)")
              #
-             .Define("WTopJetMass","(category==1) ? (FatJet_particleNet_massCorr[goodTOP_idx]*FatJet_mass[goodTOP_idx]): (category==2) ? (FatJet_particleNet_massCorr[goodW_idx]*FatJet_mass[goodW_idx]): 0.f")
-             .Define("WTopJetDiscr","(category==1) ? (FatJet_particleNetWithMass_TvsQCD[goodTOP_idx]): (category==2) ? (FatJet_particleNetWithMass_WvsQCD[goodW_idx]): 0.f")
-             .Define("dEta_j1j2","category==3 ? abs(Jet_eta[goodJetsAll][0]-Jet_eta[goodJetsAll][1]): -1 ")
-             .Define("TopMassReco","category==3 ? bestTopMass(Jet_pt[goodJetsAll],Jet_eta[goodJetsAll],Jet_phi[goodJetsAll]): -1.")
-             .Define("TopPairChi2","category==3 ? topPairChi2(Jet_pt[goodJetsAll], Jet_eta[goodJetsAll], Jet_phi[goodJetsAll]): -1.")
-             .Define("MetVec", "MakeTLV(PuppiMET_pt,0,PuppiMET_phi,0)")
-             .Define("MetBisectorProj","metBisectorProjection(Muon1Vec, Muon2Vec, MetVec)")
-             .Define("dPhiMETH","deltaPhi((Muon1Vec+Muon2Vec).Phi(),PuppiMET_phi)")
-             #
-             .Define("nBMJets","Sum(BJETS)*1.0f")
              .Define("mindR_H_AnyJet","MinDeltaRToJets((Muon1Vec+Muon2Vec),Jet_pt[goodJetsAll],Jet_eta[goodJetsAll],Jet_phi[goodJetsAll])")
              .Define("bJet_pt",  "Jet_pt[BJETS]")
              .Define("bJet_eta", "Jet_eta[BJETS]")
@@ -572,6 +706,26 @@ def doCategories(df,mc,year):
              .Define("dR_H_LeadB","bJet_pt.size()>0 ? (Muon1Vec+Muon2Vec).DeltaR(LeadBJetVec) : -1")
              .Define("mbb","bJet_pt.size()>1 ? ( MakeTLV(bJet_pt[0],bJet_eta[0],bJet_phi[0],0)+MakeTLV(bJet_pt[1],bJet_eta[1],bJet_phi[1],0) ).M(): -1")
              )
+
+        if mc>0:
+            df = (df
+                  # gen-match W jets (from W decay)
+                  .Define("resolvedW_jet1_genVmom",
+                          "resolvedWjj_idx0>=0 ? jetGenOriginV(resolvedWjj_idx0, Jet_genJetIdx, GenJet_eta, GenJet_phi,"
+                          "GenPart_eta, GenPart_phi, GenPart_pdgId, GenPart_genPartIdxMother, GenPart_status) : 0")
+                  .Define("resolvedW_jet2_genVmom",
+                          "resolvedWjj_idx1>=0 ? jetGenOriginV(resolvedWjj_idx1, Jet_genJetIdx, GenJet_eta, GenJet_phi,"
+                          "GenPart_eta, GenPart_phi, GenPart_pdgId, GenPart_genPartIdxMother, GenPart_status) : 0")
+                  .Define("resolvedW_genMatched","abs(resolvedW_jet1_genVmom)==24 && abs(resolvedW_jet2_genVmom)==24"
+                          " && resolvedW_jet1_genVmom == resolvedW_jet2_genVmom")
+                  # gen-match b-jet (from top decay) — signed: 6=top, -6=antitop
+                  .Define("resolvedTop_b_genMom",
+                          "resolvedTop_bIdx>=0 ? jetGenOriginTop(resolvedTop_bIdx, Jet_genJetIdx, GenJet_eta, GenJet_phi,"
+                          "GenPart_eta, GenPart_phi, GenPart_pdgId, GenPart_genPartIdxMother, GenPart_status) : 0")
+                  # W+(24)->top(6), W-(-24)->antitop(-6): require same top
+                  .Define("resolvedTop_genMatched","resolvedW_genMatched && abs(resolvedTop_b_genMom)==6"
+                          " && resolvedTop_b_genMom == resolvedW_jet1_genVmom/4")
+                  )
 
     elif mode == "isVBF" or mode == "isGGH":
         df= (df.Define("goodJetsAll","{}".format(JETS))
@@ -782,7 +936,7 @@ def analysis(files,year,mc,sumW):
           .Define("isZandHSB","(HiggsCandCorrMass > 76 and HiggsCandCorrMass < 115) or (HiggsCandCorrMass > 130 and HiggsCandCorrMass < 150)")
           )
 
-    if mode == "isVhad":
+    if mode == "isZinv":
         df = df.Filter("HiggsCandCorrPt>100","filter of high PT")
 
     if mode == "isVBF":
