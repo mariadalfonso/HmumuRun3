@@ -72,6 +72,16 @@ selections = {key: jsonObject[key] for key in ["GOODMUON", "GOODMUONTTH24","GOOD
 
 JSON = "isGoodRunLS(isData, run, luminosityBlock)"
 
+mode_config = {
+    "isGGH":   {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+    "isVBF":   {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+    "isZinv":  {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8|1024,   "trigger": "TRIGGERhighPt",  "looseSel": "veto"},
+    "isVhad":  {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8|1024,   "trigger": "TRIGGERhighPt",  "looseSel": "veto"},
+    "isVlep":  {"muonSel": "GOODMUONTTH24", "eleSel": "GOODelectronsTTH24", "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "tth"},
+    "isTTlep": {"muonSel": "GOODMUONTTH24", "eleSel": "GOODelectronsTTH24", "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "tth"},
+    "isTThad": {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+}
+
 # --- Histogram output suffixes per mode (from tools/datasets.py) ---
 mode_map = MODE_MAP
 
@@ -194,18 +204,14 @@ def doCategories(df,mc,year):
     # --- Common lepton definitions ---
     # ---------------------------------
 
-    muonSel = selections["GOODMUON"]
-    if (mode == "isVlep" or mode == "isTTlep"): muonSel = selections["GOODMUONTTH24"]
+    cfg = mode_config[mode]
+
+    muonSel = selections[cfg["muonSel"]]
+    trigBitMask = cfg["trigBits"]
+
+    eleSel = selections[cfg["eleSel"]]
+
     print("GOODMUON = ",muonSel)
-
-    eleSel = selections["GOODelectrons"].format(" and Electron_pfRelIso03_all < 0.15")
-    if (mode == "isVlep" or mode == "isTTlep"): eleSel = selections["GOODelectronsTTH24"]
-
-#    if (mode == "isZinv"): muonSel = selections["GOODMUONhighPt"]  # this should use the Muon_tuneP_charge and Muon_tuneP_pterr
-
-    trigBitMask = 8  # bit 3: HLT_IsoMu24
-    if mode == "isZinv" or mode == "isVhad":
-        trigBitMask = 8 | 1024  # bit 3 + bit 10: HLT_IsoMu24 || HLT_Mu50
 
     pairingModeVL = "MuonPairMode::Chi2"
     if doSynch: pairingModeVL = "MuonPairMode::LeadingPt"
@@ -292,7 +298,7 @@ def doCategories(df,mc,year):
 
     # --- Reusable blocks ---
 
-    if (mode == "isVlep" or mode == "isTTlep"):
+    if cfg["looseSel"] == "tth":
         n_looseEle = f"Sum({selections['GOODelectronsTTHloose']})"
         q_looseEle  = "Sum(Electron_charge[{}])".format(selections['GOODelectronsTTHloose'])
         n_looseMu  = f"Sum({selections['GOODMUONTTHloose']})"
@@ -339,7 +345,7 @@ def doCategories(df,mc,year):
     ]
 
     jet_veto = [
-        ("FILTER", "Sum(goodJetsAll)<2 | !( Mjj>400 && dEtaJJ>2.5 && (jetVBF1_Pt > 35 || jetVBF2_Pt > 35)))", , "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5 or both jets below 35GeV"),
+        ("FILTER", "Sum(goodJetsAll)<2 | !( Mjj>400 && dEtaJJ>2.5 && (jetVBF1_Pt > 35 || jetVBF2_Pt > 35))", "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5 or both jets below 35GeV"),
     ]
 
     # --- VBF-specific filters (add the ones you use in doCategories/isVBF) ---
@@ -966,10 +972,8 @@ def analysis(files,year,mc,sumW):
               .Filter("PV_npvsGood>0","one good PV")
               )
 
-    if mode == "isZinv" or mode == "isVhad":
-        dfComm = dfComm.Filter("{}".format(selections["TRIGGERhighPt"]),"passing trigger Mu24 or 50")
-    else:
-        dfComm = dfComm.Filter("{}".format(selections["TRIGGER"]),"passing trigger Mu24")
+    cfg = mode_config[mode]
+    dfComm = dfComm.Filter("{}".format(selections[cfg["trigger"]]),f"passing trigger ({cfg['trigger']})")
 
     dfComm = objScaleSmear(dfComm, year, mc)
 
@@ -1004,7 +1008,7 @@ def analysis(files,year,mc,sumW):
           )
 
     if doSynch:
-	df = df.Filter("(HiggsCandCorrMass>50 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 50-200")
+        df = df.Filter("(HiggsCandCorrMass>50 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 50-200")
         if mc < 0 and mode == "isGGH":
             df = df.Filter("(HiggsCandCorrMass<115 or HiggsCandCorrMass>135)","HiggsMass blind 115-135 GeV")
     else:

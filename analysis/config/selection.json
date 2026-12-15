@@ -1,7 +1,7 @@
 {
     "GOODMUON" : "(Muon_bsConstrainedPt>20 and abs(Muon_eta)<2.4 and (Muon_isGlobal or Muon_isTracker) and abs(Muon_dz)<0.10 and abs(Muon_dxy) < 0.05 and Muon_pfRelIso04_all < 0.25) and ((Muon_bsConstrainedPt>=30 and Muon_mediumId and Muon_pfRelIso04_all < 0.25) or (Muon_bsConstrainedPt<30 and Muon_tightId and Muon_pfRelIso04_all < 0.15))"
     "LOOSEmuons" : "(Muon_bsConstrainedPt>10 and abs(Muon_eta)<2.4 and (Muon_isGlobal or Muon_isTracker) and abs(Muon_dz)<1.0 and abs(Muon_dxy) < 0.5) and Muon_looseId and Muon_pfRelIso04_all < 0.25",
-    "GOODelectrons" : "(Electron_pt>20 and abs(Electron_eta) < 2.5 and (abs(Electron_eta) < 1.4442 or abs(Electron_eta)>1.566) and abs(Electron_dz)<0.1 and abs(Electron_dxy) < 0.05 and Electron_mvaIso_WP80{})",
+    "GOODelectrons" : "(Electron_pt>20 and abs(Electron_eta) < 2.5 and (abs(Electron_eta) < 1.4442 or abs(Electron_eta)>1.566) and abs(Electron_dz)<0.1 and abs(Electron_dxy) < 0.05 and Electron_mvaIso_WP80 and Electron_pfRelIso03_all < 0.15)",
     "LOOSEelectrons" : "(Electron_pt>10 and abs(Electron_eta) < 2.5 and (abs(Electron_eta) < 1.4442 or abs(Electron_eta)>1.566) and abs(Electron_dz)<1.0 and abs(Electron_dxy) < 0.5 and Electron_mvaIso_WP90 and Electron_pfRelIso03_all < 0.25)",
 
     "VETOmuons" : "(Muon_bsConstrainedPt>10 and abs(Muon_eta)<2.4 and (Muon_isGlobal or Muon_isTracker)) and Muon_mediumId and Muon_miniPFRelIso_all < 0.4",
