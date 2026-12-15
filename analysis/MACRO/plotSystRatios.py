@@ -35,11 +35,11 @@ def plotSystRatios(fileName, histName="HiggsCandCorrMass", outDir="~/public_html
         return
 
     # variable binning: wider in tails, finer near signal region
-    varBins = [50, 60, 70, 80, 90, 100, 105, 110, 115, 118, 120, 122, 124, 126, 128, 130, 132, 135, 140, 145, 150, 160, 170, 180, 200, 220, 250, 300]
+    varBins = [70, 80, 90, 100, 105, 110, 115, 118, 120, 122, 124, 126, 128, 130, 132, 135, 140, 145, 150, 160, 170, 180, 200]
     hNom = rebinVariable(hNom, varBins)
 
-    systSources = ["JES", "JER", "MuonID", "MuonISO", "PU", "MuScale", "MuResol"]
-    colors = {"JES": ROOT.kRed, "JER": ROOT.kBlue, "MuonID": ROOT.kGreen+2, "MuonISO": ROOT.kMagenta, "PU": ROOT.kOrange+1, "MuScale": ROOT.kCyan+2, "MuResol": ROOT.kViolet+1}
+    systSources = ["JES", "JER", "MuonID", "MuonISO", "MuonTrig", "PU", "MuScale", "MuResol"]
+    colors = {"JES": ROOT.kRed, "JER": ROOT.kBlue, "MuonID": ROOT.kGreen+2, "MuonISO": ROOT.kMagenta, "MuonTrig": ROOT.kTeal+3, "PU": ROOT.kOrange+1, "MuScale": ROOT.kCyan+2, "MuResol": ROOT.kViolet+1}
 
     # --- individual ratio plots per source ---
     for syst in systSources:

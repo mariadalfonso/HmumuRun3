@@ -68,14 +68,24 @@ with open("./config/selection.json") as jsonFile:
     jsonObject = json.load(jsonFile)
     jsonFile.close()
 
-selections = {key: jsonObject[key] for key in ["GOODMUON", "GOODMUONTTH24","GOODMUONTTHloose","GOODJETStrk","GOODJETSJME", "GOODJETSJME2024", "GOODelectronsTTH24", "GOODelectronsTTHloose", "GOODelectrons", "LOOSEelectrons", "LOOSEmuons", "BJETS", "METFilters", "TRIGGER", "GOODboson" ]}
-
-#"GOODMUONhighPt",""TRIGGERhighPt", "TRIGGERjpsi","GOODJETSALL",
+selections = {key: jsonObject[key] for key in ["GOODMUON", "GOODMUONTTH24","GOODMUONTTHloose","GOODJETStrk","GOODJETSJME", "GOODJETSJME2024", "GOODelectronsTTH24", "GOODelectronsTTHloose", "GOODelectrons", "LOOSEelectrons", "LOOSEmuons", "VETOmuons", "VETOelectrons", "GOODMUONhighPt", "BJETS", "METFilters", "TRIGGER", "TRIGGERhighPt", "GOODboson" ]}
 
 JSON = "isGoodRunLS(isData, run, luminosityBlock)"
 
+mode_config = {
+    "isGGH":   {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+    "isVBF":   {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+    "isZinv":  {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8|1024,   "trigger": "TRIGGERhighPt",  "looseSel": "veto"},
+    "isVhad":  {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8|1024,   "trigger": "TRIGGERhighPt",  "looseSel": "veto"},
+    "isVlep":  {"muonSel": "GOODMUONTTH24", "eleSel": "GOODelectronsTTH24", "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "tth"},
+    "isTTlep": {"muonSel": "GOODMUONTTH24", "eleSel": "GOODelectronsTTH24", "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "tth"},
+    "isTThad": {"muonSel": "GOODMUON",      "eleSel": "GOODelectrons",      "trigBits": 8,        "trigger": "TRIGGER",        "looseSel": "veto"},
+}
+
 # --- Histogram output suffixes per mode (from tools/datasets.py) ---
 mode_map = MODE_MAP
+
+doSyst = False
 
 MVA_map = {
     "isGGH":   "MVA/output/classification_model_ggHcat_nov.root",
@@ -148,6 +158,11 @@ def dfwithSYST(df,year,mc):
           .Define("SFmuon2_ISO_Dn",'corr_sf.eval_muonISOSF("{0}", "systdown", Muon2_eta, Muon2_rawpt, "{1}")'.format(year,strWPISO))
         )
 
+    df = (df.Define("SFmuon_Trig_Nom",'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("nominal", Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("nominal", Muon2_eta, Muon2_rawpt)')
+          .Define("SFmuon_Trig_Up", 'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("systup",  Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("systup",  Muon2_eta, Muon2_rawpt)')
+          .Define("SFmuon_Trig_Dn", 'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("systdown",Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("systdown",Muon2_eta, Muon2_rawpt)')
+          )
+
     df = (df.Define("SFpu_Nom",'corr_sf.eval_puSF(Pileup_nTrueInt,"nominal")')
           .Define("SFpu_Up",'corr_sf.eval_puSF(Pileup_nTrueInt,"up")')
           .Define("SFpu_Dn",'corr_sf.eval_puSF(Pileup_nTrueInt,"down")')
@@ -155,15 +170,18 @@ def dfwithSYST(df,year,mc):
 
     # group per source — Vary propagates through to w_allSF
     df = (df.Define("w_muID",  "SFmuon1_ID_Nom  * SFmuon2_ID_Nom")
-            .Define("w_muISO", "SFmuon1_ISO_Nom * SFmuon2_ISO_Nom")
+          .Define("w_muISO", "SFmuon1_ISO_Nom * SFmuon2_ISO_Nom")
+          .Define("w_muTrig","SFmuon_Trig_Nom")
           )
 
     if (doSyst and mc>=0 and mc<20):
-        df = df.Vary("w_muID",  "ROOT::RVecD{SFmuon1_ID_Dn *SFmuon2_ID_Dn,  SFmuon1_ID_Up *SFmuon2_ID_Up}",  variationTags=["dn","up"], variationName="MuonID")
-        df = df.Vary("w_muISO", "ROOT::RVecD{SFmuon1_ISO_Dn*SFmuon2_ISO_Dn, SFmuon1_ISO_Up*SFmuon2_ISO_Up}", variationTags=["dn","up"], variationName="MuonISO")
-        df = df.Vary("SFpu_Nom","ROOT::RVecD{SFpu_Dn, SFpu_Up}", variationTags=["dn","up"], variationName="PU")
+        df = (df.Vary("w_muID",  "ROOT::RVecD{SFmuon1_ID_Dn *SFmuon2_ID_Dn,  SFmuon1_ID_Up *SFmuon2_ID_Up}",  variationTags=["dn","up"], variationName="MuonID")
+              .Vary("w_muISO", "ROOT::RVecD{SFmuon1_ISO_Dn*SFmuon2_ISO_Dn, SFmuon1_ISO_Up*SFmuon2_ISO_Up}", variationTags=["dn","up"], variationName="MuonISO")
+              .Vary("w_muTrig","ROOT::RVecD{SFmuon_Trig_Dn, SFmuon_Trig_Up}", variationTags=["dn","up"], variationName="MuonTrig")
+              .Vary("SFpu_Nom","ROOT::RVecD{SFpu_Dn, SFpu_Up}", variationTags=["dn","up"], variationName="PU")
+              )
 
-    df = df.Define("w_allSF", "w * SFpu_Nom * w_muID * w_muISO")
+    df = df.Define("w_allSF", "w * SFpu_Nom * w_muID * w_muISO * w_muTrig")
 
     return df
 
@@ -194,14 +212,17 @@ def doCategories(df,mc,year):
     # --- Common lepton definitions ---
     # ---------------------------------
 
-    muonSel = selections["GOODMUON"].format("")
-    if (mode == "isVlep" or mode == "isTTlep"): muonSel = selections["GOODMUONTTH24"]
+    cfg = mode_config[mode]
+
+    muonSel = selections[cfg["muonSel"]]
+    trigBitMask = cfg["trigBits"]
+
+    eleSel = selections[cfg["eleSel"]]
+
     print("GOODMUON = ",muonSel)
 
-    eleSel = selections["GOODelectrons"].format(" and Electron_pfRelIso03_all < 0.15")
-    if (mode == "isVlep" or mode == "isTTlep"): eleSel = selections["GOODelectronsTTH24"]
-
     pairingModeVL = "MuonPairMode::Chi2"
+    if doSynch: pairingModeVL = "MuonPairMode::LeadingPt"
 
     #fix the muonPT it's 25 GeV for the one triggered
     df = (df.Define("fsrIdx_mu","pickFsrForMuons(Muon_fsrPhotonIdx, Muon_pt, FsrPhoton_pt, FsrPhoton_dROverEt2, FsrPhoton_relIso03)")
@@ -224,6 +245,10 @@ def doCategories(df,mc,year):
           .Define("Muon2_eta","Muon_eta[idx_mu2]")
           .Define("Muon1_phi","Muon_phi[idx_mu1]")
           .Define("Muon2_phi","Muon_phi[idx_mu2]")
+          .Define("trigMu_mask","ROOT::RVec<bool> m(TrigObj_id.size()); for(unsigned i=0;i<m.size();i++) m[i]=(TrigObj_id[i]==13 && (TrigObj_filterBits[i]&{0})!=0); return m;".format(trigBitMask))
+          .Define("Muon1_trigMatch","float dR1=999; for(unsigned i=0;i<TrigObj_eta.size();i++){if(!trigMu_mask[i]) continue; float dR=ROOT::VecOps::DeltaR(Muon1_eta,TrigObj_eta[i],Muon1_phi,TrigObj_phi[i]); if(dR<dR1) dR1=dR;} return dR1<0.1f;")
+          .Define("Muon2_trigMatch","float dR2=999; for(unsigned i=0;i<TrigObj_eta.size();i++){if(!trigMu_mask[i]) continue; float dR=ROOT::VecOps::DeltaR(Muon2_eta,TrigObj_eta[i],Muon2_phi,TrigObj_phi[i]); if(dR<dR2) dR2=dR;} return dR2<0.1f;")
+          .Filter("Muon1_trigMatch || Muon2_trigMatch", "at least one muon matched to trigger")
           .Define("Muon1_charge","Muon_charge[idx_mu1]")
           .Define("Muon2_charge","Muon_charge[idx_mu2]")
           .Define("Muon1_sip3d","Muon_sip3d[idx_mu1]")
@@ -281,16 +306,16 @@ def doCategories(df,mc,year):
 
     # --- Reusable blocks ---
 
-    if (mode == "isVlep" or mode == "isTTlep"):
+    if cfg["looseSel"] == "tth":
         n_looseEle = f"Sum({selections['GOODelectronsTTHloose']})"
         q_looseEle  = "Sum(Electron_charge[{}])".format(selections['GOODelectronsTTHloose'])
         n_looseMu  = f"Sum({selections['GOODMUONTTHloose']})"
         q_looseMu  = "Sum(Muon_charge[{}])".format(selections['GOODMUONTTHloose'])
     else:
-        n_looseEle = f"Sum({selections['LOOSEelectrons']})"
-        q_looseEle  = "Sum(Electron_charge[LOOSEelectrons])"
-        n_looseMu  = f"Sum({selections['LOOSEmuons']})"
-        q_looseMu   = "Sum(Muon_charge[LOOSEmuons])"
+        n_looseEle = f"Sum({selections['VETOelectrons']})"
+        q_looseEle  = "Sum(Electron_charge[VETOelectrons])"
+        n_looseMu  = f"Sum({selections['VETOmuons']})"
+        q_looseMu   = "Sum(Muon_charge[VETOmuons])"
 
     n_goodEle  = "Sum(goodElectrons)"
     q_goodEle  = "Sum(Electron_charge[goodElectrons])"
@@ -327,8 +352,12 @@ def doCategories(df,mc,year):
         ("FILTER", selections["METFilters"], "apply MET filters"),
     ]
 
+    met_quality = [
+        ("FILTER", selections["METFilters"], "apply MET filters"),
+    ]
+
     jet_veto = [
-        ("FILTER", "Sum(goodJetsAll)<2 ? true : (Mjj<400 or dEtaJJ<2.5)", "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5"),
+        ("FILTER", "Sum(goodJetsAll)<2 || !( Mjj>400 && dEtaJJ>2.5 && (jetVBF1_Pt > 35 || jetVBF2_Pt > 35))", "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5 or both jets below 35GeV"),
     ]
 
     # --- VBF-specific filters (add the ones you use in doCategories/isVBF) ---
@@ -337,15 +366,16 @@ def doCategories(df,mc,year):
         ("FILTER", "index_VBFJets[0]!= -1 and index_VBFJets[1]!= -1", "both VBF jets"),
         ("FILTER", "dEtaJJ>2.5", "|dEta_{jj}| > 2.5"),
 #        ("FILTER", "(jetVBF1_Eta*jetVBF2_Eta) < 0 ", "opposite hemisphere"), # SYNCH COMMENT
-#        ("FILTER", "(jetVBF1_Pt > 35 || jetVBF2_Pt > 35) && jetVBF1_Pt > 25 && jetVBF2_Pt > 25","at least one > 35 GeV and both above 25"), # SYNCH COMMENT
+        ("FILTER", "(jetVBF1_Pt > 35 || jetVBF2_Pt > 35) && jetVBF1_Pt > 25 && jetVBF2_Pt > 25","at least one > 35 GeV and both above 25"),
         ("FILTER", "Mjj>400", "M_{jj} > 400 GeV")
     ]
 
     # --- Category recipes ---
     # PUT first the things that cut most of the events i.e. met in Zinv
     categories = {
-        "isGGH":       mu_veto + ele_veto + bjet_veto + jet_veto, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
-        "isVBF":       mu_veto + ele_veto + bjet_veto + vbf_filters, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
+        "isGGH":       mu_veto + ele_veto + bjet_veto + jet_veto + met_quality, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
+        "isVBF":       mu_veto + ele_veto + bjet_veto + vbf_filters + met_quality, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
+        # apply met_filters for VH or ttH
         "isZinv":      mu_veto + ele_veto + bjet_veto + met_filters,
         "isVlep":      bjet_veto,
         "isVhad":      mu_veto + ele_veto + bjet_veto, # + met_veto,
@@ -568,7 +598,7 @@ def doCategories(df,mc,year):
              .Define("bJet_phi", "Jet_phi[BJETS]")
              .Define("mindR_H_BJet","MinDeltaRToJets((Muon1Vec+Muon2Vec),bJet_pt,bJet_eta,bJet_phi)")
              .Define("LeadBJetVec","bJet_pt.size()>0 ? MakeTLV(bJet_pt[0], bJet_eta[0], bJet_phi[0], 0) : TLorentzVector()")
-             .Define("LeadBJetPt","bJet_pt[0]")
+             .Define("LeadBMJetPt","bJet_pt[0]")
              .Define("dR_H_LeadB","bJet_pt.size()>0 ? (Muon1Vec+Muon2Vec).DeltaR(LeadBJetVec) : -1")
              .Define("mbb","bJet_pt.size()>1 ? ( MakeTLV(bJet_pt[0],bJet_eta[0],bJet_phi[0],0)+MakeTLV(bJet_pt[1],bJet_eta[1],bJet_phi[1],0) ).M(): -1")
              #
@@ -709,7 +739,7 @@ def doCategories(df,mc,year):
              .Define("bJet_phi", "Jet_phi[BJETS]")
              .Define("mindR_H_BJet","MinDeltaRToJets((Muon1Vec+Muon2Vec),bJet_pt,bJet_eta,bJet_phi)")
              .Define("LeadBJetVec","bJet_pt.size()>0 ? MakeTLV(bJet_pt[0], bJet_eta[0], bJet_phi[0], 0) : TLorentzVector()")
-             .Define("LeadBJetPt","bJet_pt[0]")
+             .Define("LeadBMJetPt","bJet_pt[0]")
              .Define("dR_H_LeadB","bJet_pt.size()>0 ? (Muon1Vec+Muon2Vec).DeltaR(LeadBJetVec) : -1")
              .Define("mbb","bJet_pt.size()>1 ? ( MakeTLV(bJet_pt[0],bJet_eta[0],bJet_phi[0],0)+MakeTLV(bJet_pt[1],bJet_eta[1],bJet_phi[1],0) ).M(): -1")
              )
@@ -845,7 +875,7 @@ def prepareJMEobj(df, year, mc):
 
     # all Vary calls after all Redefines
     if (doSyst and mc>=0 and mc <20):
-	df = df.Vary("Jet_pt",    "ROOT::RVec<ROOT::RVecF>{Jet_pt*(1.f-Jet_jes_delta), Jet_pt*(1.f+Jet_jes_delta)}", variationTags=["dn","up"], variationName="JES")
+        df = df.Vary("Jet_pt",    "ROOT::RVec<ROOT::RVecF>{Jet_pt*(1.f-Jet_jes_delta), Jet_pt*(1.f+Jet_jes_delta)}", variationTags=["dn","up"], variationName="JES")
         df = df.Vary("FatJet_pt", "ROOT::RVec<ROOT::RVecF>{FatJet_pt*(1.f-FatJet_jes_delta), FatJet_pt*(1.f+FatJet_jes_delta)}", variationTags=["dn","up"], variationName="JES")
         df = df.Vary(["PuppiMET_pt", "PuppiMET_phi"],'computeMETJESvar(PuppiMET_pt, PuppiMET_phi, Jet_pt, Jet_jes_delta, Jet_phi, Jet_chEmEF, Jet_neEmEF)', variationTags=["dn","up"], variationName="JES")
         df = df.Vary("Jet_pt",
@@ -952,8 +982,10 @@ def analysis(files,year,mc,sumW):
               .Define("lumiIntegrated","{}".format(lumiIntegrated))
               .Define("boson_ptWeight","1.0f")
               .Filter("PV_npvsGood>0","one good PV")
-              .Filter("{}".format(selections["TRIGGER"]),"passing trigger")
               )
+
+    cfg = mode_config[mode]
+    dfComm = dfComm.Filter("{}".format(selections[cfg["trigger"]]),f"passing trigger ({cfg['trigger']})")
 
     dfComm = objScaleSmear(dfComm, year, mc)
 
@@ -979,7 +1011,6 @@ def analysis(files,year,mc,sumW):
           .Define("CSvars","CollinSopperAngles(Muon1Vec,Muon2Vec,Muon_charge[idx_mu1],Muon_charge[idx_mu2])")
           .Define("cosThetaCS","CSvars.first")
           .Define("phiStarCS","CSvars.second")
-          .Filter("(HiggsCandCorrMass>70 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 70-200")
           #
           .Define("isZ","abs(HiggsCandCorrMass-91)<15")
           .Define("isH","abs(HiggsCandCorrMass-125)<10")
@@ -987,6 +1018,13 @@ def analysis(files,year,mc,sumW):
           .Define("isHSB","(HiggsCandCorrMass > 110 and HiggsCandCorrMass < 150 and abs(HiggsCandCorrMass - 125) >= 10)")
           .Define("isZandHSB","(HiggsCandCorrMass > 76 and HiggsCandCorrMass < 115) or (HiggsCandCorrMass > 130 and HiggsCandCorrMass < 150)")
           )
+
+    if doSynch:
+        df = df.Filter("(HiggsCandCorrMass>50 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 50-200")
+        if mc < 0 and ( mode == "isGGH" or mode == "isVBF"):
+            df = df.Filter("(HiggsCandCorrMass<115 or HiggsCandCorrMass>135)","HiggsMass blind 115-135 GeV")
+    else:
+        df = df.Filter("(HiggsCandCorrMass>70 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 70-200")
 
     if mode == "isZinv":
         df = df.Filter("HiggsCandCorrPt>100","filter of high PT")

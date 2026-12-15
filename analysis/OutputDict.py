@@ -49,8 +49,6 @@ def DefineBranchList(mode,mc,doSynch):
             "jetVBF2_Phi",
             "jetVBF1_Phi",
             "Mjj",
-            "isGGH",
-            "isVBF",
             #
             "nBMJets",
             "bMJet_pt",
@@ -60,14 +58,31 @@ def DefineBranchList(mode,mc,doSynch):
             #
             "Jet1_Pt",
             "Jet1_Eta",
-            #
-            "METFilters",
         ],
 	"isVlep": [
             "category",
+            "Lepton_Eta",
+            "Lepton2_Eta",
+            "Lepton_Pt",
+            "Lepton2_Pt",
+            "Lepton_Phi",
+            "Lepton2_Phi",
+            "Lepton_charge",
+            "Lepton2_charge",
         ],
 	"isTTlep": [
             "category",
+            "Lepton_Pt",
+            "Lepton2_Pt",
+            "Lepton_Eta",
+            "Lepton2_Eta",
+            "Lepton_charge",
+            "Lepton2_charge",
+            "Lepton_promptMVA",
+            "Lepton2_promptMVA",
+            "Jet1_Pt",
+            "Jet1_Eta",
+            "LeadBMJetPt"
         ]
     }
 
@@ -140,10 +155,6 @@ def DefineBranchList(mode,mc,doSynch):
             "minDR_jetVBF1_Mu",
             "minDR_jetVBF2_Mu",
             #
-            "METFilters",
-            "isGGH",
-            "isVBF",
-            #
             "Mjj",
             "dEtaJJ",
             "dPhiJJ",
@@ -172,9 +183,6 @@ def DefineBranchList(mode,mc,doSynch):
             "deltaRJet1H",
             "Muon1_charge",
             "Muon2_charge",
-            "METFilters",
-            "isGGH",
-            "isVBF",
         ],
         "isZinv": [
             "Muon1_phi",
@@ -285,7 +293,7 @@ def DefineBranchList(mode,mc,doSynch):
             "JetAll_Eta",
             "HT",
             "mindR_H_AnyJet",
-            "LeadBJetPt",
+            "LeadBMJetPt",
             "dR_H_LeadB",
             "mbb",
         ],
