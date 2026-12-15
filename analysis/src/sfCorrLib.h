@@ -20,8 +20,10 @@ public:
   double eval_fatJetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, const std::string& year, const std::string& mc);
   double eval_jesUnc    (double eta, double pt, int type);
   double eval_jerSF     (double eta, double pt);
+  double eval_fatJesUnc (double eta, double pt);
   double eval_jerPtRes  (double eta, double pt, double rho);
   double eval_jerSmear  (double pt, double eta, double genPt, double rho, int seed, double ptRes, double sf);
+  double eval_jerUnc    (double eta, double pt);
   double eval_jetID     (float eta, float chHEF, float neHEF, float chEmEF, float neEmEF, float muEF, int chMultiplicity, int neMultiplicity);
   double eval_jetVeto   (double eta, double phi);
   double eval_puSF      (double NumTrueInteractions, const std::string& weights);
@@ -339,6 +341,10 @@ double MyCorrections::eval_jesUnc(double eta, double pt, int type) {
   return 0.0;
 };
 
+double MyCorrections::eval_fatJesUnc(double eta, double pt) {
+  return fatjesUnc_->evaluate({eta, pt});
+};
+
 double MyCorrections::eval_jerSF(double eta, double pt) {
   return jerSF_->evaluate({eta,pt});
 };
@@ -352,6 +358,9 @@ double MyCorrections::eval_jerSmear(double pt, double eta, double genPt, double 
   return jerSmear_->evaluate({pt, eta, genPt, rho, seed, ptRes, sf});
 }
 
+double MyCorrections::eval_jerUnc(double eta, double pt) {
+  return jerUnc_->evaluate({eta, pt});
+};
 
 double MyCorrections::eval_jetID(float eta, float chHEF, float neHEF, float chEmEF, float neEmEF, float muEF, int chMultiplicity, int neMultiplicity) {
 
