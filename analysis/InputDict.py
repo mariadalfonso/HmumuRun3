@@ -242,7 +242,7 @@ def BuildDict(year):
 
     thisdict = {
         10: (findDIR(pathScratch("/VBF*Hto2Mu_*M-125_TuneCP5*_13p6TeV_powheg-pythia8")),xsecRun3['VBFH']*BRHmm),
-        11: (findDIR(pathScratch("/GluGlu*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['ggH']*BRHmm),   # reweighting for NNLO PS should be done
+        11: (findDIR(pathScratch("/GluGlu*Hto2Mu_*M-125_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['ggH']*BRHmm),   # reweighting for NNLO PS should be done
         12: (findDIR(pathScratch("/WminusH*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg*-pythia8")),xsecRun3['Wm']*BRHmm),
         13: (findDIR(pathScratch("/WplusH*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg*-pythia8")),xsecRun3['Wp']*BRHmm),
         14: (findDIR(pathScratch("/ZH*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg*-pythia8")),xsecRun3['ZH']*BRHmm),
