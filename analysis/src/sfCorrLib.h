@@ -35,6 +35,7 @@ public:
   double eval_muonTRKSF (const std::string& year, const std::string& valType, double eta, double pt);
   double eval_muonIDSF  (const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint);
   double eval_muonISOSF (const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint);
+  double eval_muonTrigSF(const std::string& valType, double eta, double pt);
   
 private:
   correction::Correction::Ref puSF_;
@@ -54,6 +55,7 @@ private:
   correction::Correction::Ref muonLIsoM_;
   correction::Correction::Ref muonLIsoL_;
   correction::Correction::Ref muonTrgSF_;
+  correction::Correction::Ref muonTrgSFT_;
 
   correction::Correction::Ref JER_;
   correction::Correction::Ref jerSF_;
@@ -154,7 +156,8 @@ MyCorrections::MyCorrections(int year) {
     muonTIsoM_ = csetMu->at("NUM_TightPFIso_DEN_MediumID");
     muonLIsoM_ = csetMu->at("NUM_LoosePFIso_DEN_MediumID");
     muonLIsoL_ = csetMu->at("NUM_LoosePFIso_DEN_LooseID");
-    muonTrgSF_ = csetMu->at("NUM_IsoMu24_DEN_CutBasedIdMedium_and_PFIsoMedium");
+    muonTrgSF_  = csetMu->at("NUM_IsoMu24_DEN_CutBasedIdMedium_and_PFIsoMedium");
+    muonTrgSFT_ = csetMu->at("NUM_IsoMu24_DEN_CutBasedIdTight_and_PFIsoTight");
     //https://muon-wiki.docs.cern.ch/guidelines/recommendations/#particle-flow-isolation 0.25 is loose Iso and 0.15 is Tight Iso
   }
 
@@ -443,7 +446,14 @@ double MyCorrections::eval_muonISOSF(const std::string& year, const std::string&
   }
   return 1.;
 };
-  
+
+double MyCorrections::eval_muonTrigSF(const std::string& valType, double eta, double pt) {
+  pt = std::max(pt, 26.001);
+  if (pt < 30.)
+    return muonTrgSFT_->evaluate({eta, pt, valType});
+  return muonTrgSF_->evaluate({eta, pt, valType});
+};
+
 double MyCorrections::eval_puSF(double int1, const std::string& str1) {
   return puSF_->evaluate({int1, str1});
 };

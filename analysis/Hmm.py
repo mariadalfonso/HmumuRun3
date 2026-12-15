@@ -158,6 +158,11 @@ def dfwithSYST(df,year,mc):
           .Define("SFmuon2_ISO_Dn",'corr_sf.eval_muonISOSF("{0}", "systdown", Muon2_eta, Muon2_rawpt, "{1}")'.format(year,strWPISO))
         )
 
+    df = (df.Define("SFmuon_Trig_Nom",'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("nominal", Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("nominal", Muon2_eta, Muon2_rawpt)')
+          .Define("SFmuon_Trig_Up", 'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("systup",  Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("systup",  Muon2_eta, Muon2_rawpt)')
+          .Define("SFmuon_Trig_Dn", 'Muon1_trigMatch ? corr_sf.eval_muonTrigSF("systdown",Muon1_eta, Muon1_rawpt) : corr_sf.eval_muonTrigSF("systdown",Muon2_eta, Muon2_rawpt)')
+          )
+
     df = (df.Define("SFpu_Nom",'corr_sf.eval_puSF(Pileup_nTrueInt,"nominal")')
           .Define("SFpu_Up",'corr_sf.eval_puSF(Pileup_nTrueInt,"up")')
           .Define("SFpu_Dn",'corr_sf.eval_puSF(Pileup_nTrueInt,"down")')
@@ -165,15 +170,18 @@ def dfwithSYST(df,year,mc):
 
     # group per source — Vary propagates through to w_allSF
     df = (df.Define("w_muID",  "SFmuon1_ID_Nom  * SFmuon2_ID_Nom")
-            .Define("w_muISO", "SFmuon1_ISO_Nom * SFmuon2_ISO_Nom")
+          .Define("w_muISO", "SFmuon1_ISO_Nom * SFmuon2_ISO_Nom")
+          .Define("w_muTrig","SFmuon_Trig_Nom")
           )
 
     if (doSyst and mc>=0 and mc<20):
-        df = df.Vary("w_muID",  "ROOT::RVecD{SFmuon1_ID_Dn *SFmuon2_ID_Dn,  SFmuon1_ID_Up *SFmuon2_ID_Up}",  variationTags=["dn","up"], variationName="MuonID")
-        df = df.Vary("w_muISO", "ROOT::RVecD{SFmuon1_ISO_Dn*SFmuon2_ISO_Dn, SFmuon1_ISO_Up*SFmuon2_ISO_Up}", variationTags=["dn","up"], variationName="MuonISO")
-        df = df.Vary("SFpu_Nom","ROOT::RVecD{SFpu_Dn, SFpu_Up}", variationTags=["dn","up"], variationName="PU")
+        df = (df.Vary("w_muID",  "ROOT::RVecD{SFmuon1_ID_Dn *SFmuon2_ID_Dn,  SFmuon1_ID_Up *SFmuon2_ID_Up}",  variationTags=["dn","up"], variationName="MuonID")
+              .Vary("w_muISO", "ROOT::RVecD{SFmuon1_ISO_Dn*SFmuon2_ISO_Dn, SFmuon1_ISO_Up*SFmuon2_ISO_Up}", variationTags=["dn","up"], variationName="MuonISO")
+              .Vary("w_muTrig","ROOT::RVecD{SFmuon_Trig_Dn, SFmuon_Trig_Up}", variationTags=["dn","up"], variationName="MuonTrig")
+              .Vary("SFpu_Nom","ROOT::RVecD{SFpu_Dn, SFpu_Up}", variationTags=["dn","up"], variationName="PU")
+              )
 
-    df = df.Define("w_allSF", "w * SFpu_Nom * w_muID * w_muISO")
+    df = df.Define("w_allSF", "w * SFpu_Nom * w_muID * w_muISO * w_muTrig")
 
     return df
 
