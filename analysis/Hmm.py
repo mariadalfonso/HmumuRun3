@@ -68,7 +68,7 @@ with open("./config/selection.json") as jsonFile:
     jsonObject = json.load(jsonFile)
     jsonFile.close()
 
-selections = {key: jsonObject[key] for key in ["GOODMUON", "GOODMUONTTH24","GOODMUONTTHloose","GOODJETStrk","GOODJETSJME", "GOODJETSJME2024", "GOODelectronsTTH24", "GOODelectronsTTHloose", "GOODelectrons", "LOOSEelectrons", "LOOSEmuons", "LOOSEmuons", "VETOelectrons", "GOODMUONhighPt", "BJETS", "METFilters", "TRIGGER", "TRIGGERhighPt", "GOODboson" ]}
+selections = {key: jsonObject[key] for key in ["GOODMUON", "GOODMUONTTH24","GOODMUONTTHloose","GOODJETStrk","GOODJETSJME", "GOODJETSJME2024", "GOODelectronsTTH24", "GOODelectronsTTHloose", "GOODelectrons", "LOOSEelectrons", "LOOSEmuons", "VETOmuons", "VETOelectrons", "GOODMUONhighPt", "BJETS", "METFilters", "TRIGGER", "TRIGGERhighPt", "GOODboson" ]}
 
 JSON = "isGoodRunLS(isData, run, luminosityBlock)"
 
@@ -352,8 +352,12 @@ def doCategories(df,mc,year):
         ("FILTER", selections["METFilters"], "apply MET filters"),
     ]
 
+    met_quality = [
+        ("FILTER", selections["METFilters"], "apply MET filters"),
+    ]
+
     jet_veto = [
-        ("FILTER", "Sum(goodJetsAll)<2 | !( Mjj>400 && dEtaJJ>2.5 && (jetVBF1_Pt > 35 || jetVBF2_Pt > 35))", "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5 or both jets below 35GeV"),
+        ("FILTER", "Sum(goodJetsAll)<2 || !( Mjj>400 && dEtaJJ>2.5 && (jetVBF1_Pt > 35 || jetVBF2_Pt > 35))", "M_{jj} < 400 GeV or abs(dEtaJJ)<2.5 or both jets below 35GeV"),
     ]
 
     # --- VBF-specific filters (add the ones you use in doCategories/isVBF) ---
@@ -369,8 +373,8 @@ def doCategories(df,mc,year):
     # --- Category recipes ---
     # PUT first the things that cut most of the events i.e. met in Zinv
     categories = {
-        "isGGH":       mu_veto + ele_veto + bjet_veto + jet_veto + met_filters, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
-        "isVBF":       mu_veto + ele_veto + bjet_veto + vbf_filters + met_filters, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
+        "isGGH":       mu_veto + ele_veto + bjet_veto + jet_veto + met_quality, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
+        "isVBF":       mu_veto + ele_veto + bjet_veto + vbf_filters + met_quality, # + met_veto, # TO add the Vhad veto (fatJet & ptHmm>100)  # SYNCH COMMENT
         # apply met_filters for VH or ttH
         "isZinv":      mu_veto + ele_veto + bjet_veto + met_filters,
         "isVlep":      bjet_veto,
@@ -1017,7 +1021,7 @@ def analysis(files,year,mc,sumW):
 
     if doSynch:
         df = df.Filter("(HiggsCandCorrMass>50 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 50-200")
-        if mc < 0 and mode == "isGGH":
+        if mc < 0 and ( mode == "isGGH" or mode == "isVBF"):
             df = df.Filter("(HiggsCandCorrMass<115 or HiggsCandCorrMass>135)","HiggsMass blind 115-135 GeV")
     else:
         df = df.Filter("(HiggsCandCorrMass>70 and HiggsCandCorrMass<200)","HiggsMass within reasonable range 70-200")

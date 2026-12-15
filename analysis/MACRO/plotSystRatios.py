@@ -35,7 +35,7 @@ def plotSystRatios(fileName, histName="HiggsCandCorrMass", outDir="~/public_html
         return
 
     # variable binning: wider in tails, finer near signal region
-    varBins = [50, 60, 70, 80, 90, 100, 105, 110, 115, 118, 120, 122, 124, 126, 128, 130, 132, 135, 140, 145, 150, 160, 170, 180, 200, 220, 250, 300]
+    varBins = [70, 80, 90, 100, 105, 110, 115, 118, 120, 122, 124, 126, 128, 130, 132, 135, 140, 145, 150, 160, 170, 180, 200]
     hNom = rebinVariable(hNom, varBins)
 
     systSources = ["JES", "JER", "MuonID", "MuonISO", "MuonTrig", "PU", "MuScale", "MuResol"]

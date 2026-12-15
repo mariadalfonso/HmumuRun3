@@ -58,8 +58,6 @@ def DefineBranchList(mode,mc,doSynch):
             #
             "Jet1_Pt",
             "Jet1_Eta",
-            #
-            "METFilters",
         ],
 	"isVlep": [
             "category",
@@ -157,8 +155,6 @@ def DefineBranchList(mode,mc,doSynch):
             "minDR_jetVBF1_Mu",
             "minDR_jetVBF2_Mu",
             #
-            "METFilters",
-            #
             "Mjj",
             "dEtaJJ",
             "dPhiJJ",
@@ -187,7 +183,6 @@ def DefineBranchList(mode,mc,doSynch):
             "deltaRJet1H",
             "Muon1_charge",
             "Muon2_charge",
-            "METFilters",
         ],
         "isZinv": [
             "Muon1_phi",
