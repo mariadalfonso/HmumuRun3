@@ -101,7 +101,7 @@ Vec_f reshapeBTVdiscr(MyCorrections corrSFs, Vec_f Jet_btagRobustParTAK4B, Vec_f
 }
 */
 
-Vec_f computeEleSSCorrection(MyCorrections& corrSFs, const Vec_f& ele_pt, const Vec_f& ele_eta, const Vec_f& ele_r9, const Vec_f& ele_gain, const ULong64_t event, const UInt_t run, bool isData, string year){
+Vec_f computeEleSSCorrection(MyCorrections& corrSFs, const Vec_f& ele_pt, const Vec_f& ele_eta, const Vec_f& ele_r9, const Vec_f& ele_gain, const ULong64_t event, const UInt_t run, bool isData, const std::string& year){
 
   std::vector<double> random_numbers(ele_pt.size(), 0.0);
 
@@ -168,7 +168,7 @@ std::pair<float, float> computeMETforJECcorrection(MyCorrections& corrSFs,
 
 }
 
-Vec_f computeJECcorrection(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_rawFactor, const Vec_f& jet_eta, const Vec_f& jet_phi, const Vec_f& jet_area, float rho, UInt_t run, bool isData, string year, string mc, int doAk4){
+Vec_f computeJECcorrection(MyCorrections& corrSFs, const Vec_f& jet_pt, const Vec_f& jet_rawFactor, const Vec_f& jet_eta, const Vec_f& jet_phi, const Vec_f& jet_area, float rho, UInt_t run, bool isData, const std::string& year, string mc, int doAk4){
 
   Vec_f new_jet; new_jet.resize(jet_pt.size());
   Vec_f raw_jet; raw_jet.resize(jet_pt.size());
@@ -230,7 +230,7 @@ Vec_f computeJERcorrections(MyCorrections& corrSFs, const Vec_f& jet_pt, const V
 
 }
 
-Vec_b cleaningJetVetoMapMask(const Vec_f& jet_eta, const Vec_f& jet_phi, const string year) {                                                                                       
+Vec_b cleaningJetVetoMapMask(const Vec_f& jet_eta, const Vec_f& jet_phi, const std::string& year) {
   Vec_b jet_vetoMap_mask(jet_eta.size(), true);                                                                                                                                       
   for (unsigned int idx = 0; idx < jet_eta.size(); ++idx) {                                                                                                                           
     double jetVetoMap = corr_sf.eval_jetVeto(jet_eta[idx], jet_phi[idx]);                                                                                                               
@@ -239,7 +239,7 @@ Vec_b cleaningJetVetoMapMask(const Vec_f& jet_eta, const Vec_f& jet_phi, const s
   return jet_vetoMap_mask;                                                                                                                                                            
 }                                                                                                                                                                                   
 
-Vec_b cleaningJetIDMask(const Vec_f& jet_eta, const Vec_f& jet_chHEF, const Vec_f& jet_neHEF, const Vec_f& jet_chEmEF, const Vec_f& jet_neEmEF, const Vec_f& jet_muEF, const Vec_f& jet_chMultiplicity, const Vec_f& jet_neMultiplicity, string year) {
+Vec_b cleaningJetIDMask(const Vec_f& jet_eta, const Vec_f& jet_chHEF, const Vec_f& jet_neHEF, const Vec_f& jet_chEmEF, const Vec_f& jet_neEmEF, const Vec_f& jet_muEF, const Vec_f& jet_chMultiplicity, const Vec_f& jet_neMultiplicity, const std::string& year) {
   Vec_b jetID_mask(jet_eta.size(), true);                                                                                                                                             
   for (unsigned int idx = 0; idx < jet_eta.size(); ++idx) {                                                                                                                           
     int jetID = corr_sf.eval_jetID(jet_eta[idx], jet_chHEF[idx], jet_neHEF[idx], jet_chEmEF[idx], jet_neEmEF[idx], jet_muEF[idx], jet_chMultiplicity[idx], jet_neMultiplicity[idx]); 

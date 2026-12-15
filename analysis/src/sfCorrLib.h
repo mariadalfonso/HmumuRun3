@@ -16,23 +16,23 @@ class MyCorrections {
 public:
   MyCorrections(int year);
 
-  double eval_jetCORR   (double area, double eta, double phi, double pt, double rho, bool isData, int run, std::string year, std::string mc);
-  double eval_fatJetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, std::string year, std::string mc);
+  double eval_jetCORR   (double area, double eta, double phi, double pt, double rho, bool isData, int run, const std::string& year, const std::string& mc);
+  double eval_fatJetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, const std::string& year, const std::string& mc);
   double eval_jesUnc    (double eta, double pt, int type);
   double eval_jerSF     (double eta, double pt);
   double eval_jerPtRes  (double eta, double pt, double rho);
   double eval_jerSmear  (double pt, double eta, double genPt, double rho, int seed, double ptRes, double sf);
   double eval_jetID     (float eta, float chHEF, float neHEF, float chEmEF, float neEmEF, float muEF, int chMultiplicity, int neMultiplicity);
   double eval_jetVeto   (double eta, double phi);
-  double eval_puSF      (double NumTrueInteractions, std::string weights);
-  double eval_photonSF  (std::string year, std::string valType, std::string workingPoint, double eta, double pt);
-  double eval_photonPixVetoSF  (std::string year, std::string valType, std::string workingPoint, double eta, double pt);
-  double eval_electronSF(std::string year, std::string valType, std::string workingPoint, double eta, double pt, double minVal);
-  double eval_electronScaleData(std::string year, const char *valType, int run, const double eta, const double r9, double pt, const double gain);
+  double eval_puSF      (double NumTrueInteractions, const std::string& weights);
+  double eval_photonSF  (const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt);
+  double eval_photonPixVetoSF  (const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt);
+  double eval_electronSF(const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt, double minVal);
+  double eval_electronScaleData(const std::string& year, const char *valType, int run, const double eta, const double r9, double pt, const double gain);
   double eval_electronSmearingSystMC(const char *valType, double pt, const double eta, const double r9);
-  double eval_muonTRKSF (std::string year, std::string valType, double eta, double pt);
-  double eval_muonIDSF  (std::string year, std::string valType, double eta, double pt, std::string workingPoint);
-  double eval_muonISOSF (std::string year, std::string valType, double eta, double pt, std::string workingPoint);
+  double eval_muonTRKSF (const std::string& year, const std::string& valType, double eta, double pt);
+  double eval_muonIDSF  (const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint);
+  double eval_muonISOSF (const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint);
   
 private:
   correction::Correction::Ref puSF_;
@@ -110,9 +110,10 @@ MyCorrections::MyCorrections(int year) {
   std::string fileNameLUM = dirName+"LUM/"+subDirName+"puWeights.json.gz";
   if(year == 2024) fileNameLUM = dirName+"LUM/"+subDirName+"puWeights_BCDEFGHI.json.gz";
   if(year == 2025) fileNameLUM = dirName+"LUM/"+subDirName+"puWeights_2025pp_Golden_Summer24_25ns_69200ub.json.gz";
+  if(year == 2026) fileNameLUM = dirName+"LUM/"+"Run3-25Prompt-Summer24-NanoAODv15/"+folder+"puWeights_2025pp_Golden_Summer24_25ns_69200ub.json.gz";  	  // TMP: not yet available copy from 2025
 
   std::string corrNameLUM = "";
-  if(year == 2025 or year == 2024 or year == 22023 or year == 12023 or year == 22022 or year == 12022) {
+  if(year == 2026 or year == 2025 or year == 2024 or year == 22023 or year == 12023 or year == 22022 or year == 12022) {
     if(year == 2018) corrNameLUM = "Collisions18_UltraLegacy_goldenJSON";
     if(year == 2017) corrNameLUM = "Collisions17_UltraLegacy_goldenJSON";
     if(year == 22016 or year == 12016) corrNameLUM = "Collisions16_UltraLegacy_goldenJSON";
@@ -122,6 +123,7 @@ MyCorrections::MyCorrections(int year) {
     if(year == 22023) corrNameLUM = "Collisions2023_369803_370790_eraD_GoldenJson";
     if(year == 2024) corrNameLUM = "Collisions24_BCDEFGHI_goldenJSON";
     if(year == 2025) corrNameLUM = "Collisions25_goldenJSON";
+    if(year == 2026) corrNameLUM = "Collisions25_goldenJSON";         // TMP: not yet available copy from 2025
 
     auto csetPU = correction::CorrectionSet::from_file(fileNameLUM);
     puSF_ = csetPU->at(corrNameLUM);
@@ -129,12 +131,12 @@ MyCorrections::MyCorrections(int year) {
   }
 
   std::string fileNameMU = dirName+"MUO/"+subDirName+"muon_Z.json.gz";
+  if(year == 2026) fileNameMU = dirName+"MUO/"+"Run3-25Prompt-Summer24-NanoAODv15/"+folder+"muon_Z.json.gz"; // TMP: not yet available copy from 2025
 
   //// muon WP https://muon-wiki.docs.cern.ch/guidelines/recommendations/#particle-flow-isolation
 
   if(year == 2018 or year == 2017 or year == 12016 or year == 22016) {
     auto csetMu = correction::CorrectionSet::from_file(fileNameMU);
-
     muonTRKSF_ = csetMu->at("NUM_TrackerMuons_DEN_genTracks");
     muonIDTSF_ = csetMu->at("NUM_TightID_DEN_genTracks");
     muonIDMSF_ = csetMu->at("NUM_MediumID_DEN_genTracks");
@@ -142,7 +144,7 @@ MyCorrections::MyCorrections(int year) {
     muonISOLSF_ = csetMu->at("NUM_LooseRelIso_DEN_MediumID");
   }
 
-  if(year == 2025 or year == 2024 or year == 22023 or year == 12023 or year == 22022 or year == 12022) {
+  if(year == 2026 or year == 2025 or year == 2024 or year == 22023 or year == 12023 or year == 22022 or year == 12022) {
     auto csetMu = correction::CorrectionSet::from_file(fileNameMU);
 
     muonIDMSF_ = csetMu->at("NUM_MediumID_DEN_TrackerMuons");
@@ -158,15 +160,9 @@ MyCorrections::MyCorrections(int year) {
   ////  JME
   //////////////
 
-  const std::string subDirNameJME25 = "Run3-25Prompt-Summer24-NanoAODv15/"+folder;
-  const std::string subDirNameJME26 = "Run3-26Prompt-Summer24-NanoAODv15/"+folder;
-
   if(year == 12022 or year == 22022 or year == 12023 or year == 22023 or year == 2024 or year == 2025 or year == 2026) {
 
-    std::string fileNameJEC = dirName+"JME/"+subDirName+"jet_jerc.json.gz";
-    if ( year == 2025 ) fileNameJEC = dirName+"JME/"+subDirNameJME25+"jet_jerc.json.gz";
-    if ( year == 2026 ) fileNameJEC = dirName+"JME/"+subDirNameJME26+"jet_jerc.json.gz";
-
+    const std::string fileNameJEC = dirName+"JME/"+subDirName+"jet_jerc.json.gz";
     auto csetJEC = correction::CorrectionSet::from_file(fileNameJEC);
 
     const std::string jetType="AK4PFPuppi";
@@ -200,7 +196,7 @@ MyCorrections::MyCorrections(int year) {
     if(year == 22023)  tagNameJER = "Summer23BPixPrompt23_RunD_JRV3";
     if(year == 2024)   tagNameJER = "Summer24Prompt24_JRV2";
     if(year == 2025)   tagNameJER = "Summer24Prompt25_JRV2";
-    if(year == 2026)   tagNameJER = "Summer24Prompt26_JRV1";
+    if(year == 2026)   tagNameJER = "Summer24Prompt26_RunBD_JRV1";
 
     JER_ = csetJEC->at(tagNameJER+"_MC_PtResolution_"+jetType);
     jerSF_ = csetJEC->at(tagNameJER+"_MC_ScaleFactor_"+jetType);
@@ -214,9 +210,7 @@ MyCorrections::MyCorrections(int year) {
 
   if(year == 12022 or year == 22022 or year == 12023 or year == 22023 or year == 2024 or year == 2025 or year == 2026) {
 
-    std::string fileNameFatJEC = dirName+"JME/"+subDirName+"fatJet_jerc.json.gz";
-    if ( year == 2025 ) fileNameFatJEC = dirName+"JME/"+subDirNameJME25+"fatJet_jerc.json.gz";
-    if ( year == 2026 ) fileNameFatJEC = dirName+"JME/"+subDirNameJME26+"fatJet_jerc.json.gz";
+    const std::string fileNameFatJEC = dirName+"JME/"+subDirName+"fatJet_jerc.json.gz";
 
     auto csetFatJEC = correction::CorrectionSet::from_file(fileNameFatJEC);
 
@@ -247,8 +241,7 @@ MyCorrections::MyCorrections(int year) {
   }
 
   // jetID
-  std::string fileNameJetID = dirName+"JME/"+subDirName+"jetid.json.gz";
-  if ( year == 2025 ) fileNameJetID = dirName+"JME/"+"Run3-24CDEReprocessingFGHIPrompt-Summer24-NanoAODv15/latest/"+"jetid.json.gz";  // to be fixed when available
+  const std::string fileNameJetID = dirName+"JME/"+subDirName+"jetid.json.gz"; // TMP: 2026 file is copied from 2025
 
   auto csetJetID = correction::CorrectionSet::from_file(fileNameJetID);
   const std::string tagNameJetID = "AK4PUPPI_Tight";
@@ -256,9 +249,7 @@ MyCorrections::MyCorrections(int year) {
   jetID_ = csetJetID->at(tagNameJetID);
 
   // veto Map the jet
-  std::string fileNameJetVeto = dirName+"JME/"+subDirName+"jetvetomaps.json.gz";
-  if ( year == 2025 ) fileNameJetVeto = dirName+"JME/"+subDirNameJME25+"jetvetomaps.json.gz";
-  if ( year == 2026 ) fileNameJetVeto = dirName+"JME/"+subDirNameJME26+"jetvetomaps.json.gz";
+  const std::string fileNameJetVeto = dirName+"JME/"+subDirName+"jetvetomaps.json.gz";  // TMP: 2026 file is copied from 2025
 
   auto csetVeto = correction::CorrectionSet::from_file(fileNameJetVeto);
   std::string tagNameVeto = "";
@@ -304,11 +295,10 @@ MyCorrections::MyCorrections(int year) {
     electronSmearAndSystMC_ = csetEnergyEtDependentELE->at("SmearAndSyst");
 
   }
-  std::cout << " EGM DONE " << std::endl;
 
 };
 
-double MyCorrections::eval_jetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, std::string year, std::string mc) {
+double MyCorrections::eval_jetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, const std::string& year, const std::string& mc) {
 
   // add clipping everywhere (is done only in some era in correctionLib)
   // pt = std::max(pt,30.000);
@@ -328,7 +318,7 @@ double MyCorrections::eval_jetCORR(double area, double eta, double phi, double p
 
 };
 
-double MyCorrections::eval_fatJetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, std::string year, std::string mc) {
+double MyCorrections::eval_fatJetCORR(double area, double eta, double phi, double pt, double rho, bool isData, int run, const std::string& year, const std::string& mc) {
 
   if (year == "22023" or year == "2024" or year == "2025" or year == "2026") {
     if(isData) return fatJECdata_->evaluate({area, eta,  pt, rho, phi, (float) run});
@@ -377,13 +367,13 @@ double MyCorrections::eval_jetVeto(double eta, double phi) {
   return vetoMaps_->evaluate({typeMaps,eta, phi});
 };
 
-double MyCorrections::eval_electronSF(std::string year, std::string valType,  std::string workingPoint, double eta, double pt, double minVal) {
+double MyCorrections::eval_electronSF(const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt, double minVal) {
   //  pt = std::max(pt,10.001); for wp80 is 10 while for the above10 is 20
   pt = std::max(pt,minVal);
   return electronIDSF_->evaluate({year, valType, workingPoint, eta, pt});
 };
 
-double MyCorrections::eval_electronScaleData(std::string year, const char *valType, int run, const double eta, const double r9, double pt, const double gain) {
+double MyCorrections::eval_electronScaleData(const std::string& year, const char *valType, int run, const double eta, const double r9, double pt, const double gain) {
   return electronScaleData_->evaluate({valType, (float) run, eta, r9, pt, gain});
 };
 
@@ -393,23 +383,23 @@ double MyCorrections::eval_electronSmearingSystMC(const char *valType, double pt
   return electronSmearAndSystMC_->evaluate({valType,pt,r9,abs(eta)});
 };
 
-double MyCorrections::eval_photonSF(std::string year, std::string valType,  std::string workingPoint, double eta, double pt) {
+double MyCorrections::eval_photonSF(const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt) {
   pt = std::max(pt,20.001);
   return photonSF_->evaluate({year, valType, workingPoint, eta, pt});
 };
 
-double MyCorrections::eval_photonPixVetoSF(std::string year, std::string valType,  std::string workingPoint, double eta, double pt) {
+double MyCorrections::eval_photonPixVetoSF(const std::string& year, const std::string& valType, const std::string& workingPoint, double eta, double pt) {
   pt = std::max(pt,20.001);
   return photonPixVetoSF_->evaluate({year, valType, workingPoint, eta, pt});
 };
 
-double MyCorrections::eval_muonTRKSF(std::string year, std::string valType, double eta, double pt) {
+double MyCorrections::eval_muonTRKSF(const std::string& year, const std::string& valType, double eta, double pt) {
   eta = std::min(std::abs(eta),2.399);
   pt = std::max(pt,20.001);
   return muonTRKSF_->evaluate({year, eta, pt, valType});
 };
 
-double MyCorrections::eval_muonIDSF(std::string year, std::string valType, double eta, double pt, std::string workingPoint) {
+double MyCorrections::eval_muonIDSF(const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint) {
   if (year == "22023" or year == "2024") eta = eta;
   else eta = std::min(std::abs(eta),2.399);
 
@@ -425,7 +415,7 @@ double MyCorrections::eval_muonIDSF(std::string year, std::string valType, doubl
   return 1.;
 };
 
-double MyCorrections::eval_muonISOSF(std::string year, std::string valType, double eta, double pt, std::string workingPoint) {
+double MyCorrections::eval_muonISOSF(const std::string& year, const std::string& valType, double eta, double pt, const std::string& workingPoint) {
 
   if (year == "22023" or year == "2024") eta = eta;
   else eta = std::min(std::abs(eta),2.399);
@@ -433,19 +423,19 @@ double MyCorrections::eval_muonISOSF(std::string year, std::string valType, doub
   pt = std::max(pt,15.001);
 
   if (workingPoint=="T") {
-    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025") return muonTIsoM_->evaluate({ eta, pt, valType});
+    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025" or year == "2026") return muonTIsoM_->evaluate({ eta, pt, valType});
     return muonISOTSF_->evaluate({year, eta, pt, valType});
   } else if (workingPoint=="M") {
-    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025") return muonLIsoM_->evaluate({eta, pt, valType});
+    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025" or year == "2026") return muonLIsoM_->evaluate({eta, pt, valType});
     return muonISOLSF_->evaluate({year, eta, pt, valType});
   } else if (workingPoint=="L") {
-    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025") return muonLIsoL_->evaluate({eta, pt, valType});
+    if (year == "12022" or year == "22022" or year == "12023" or year == "22023" or year == "2024" or year == "2025" or year == "2026") return muonLIsoL_->evaluate({eta, pt, valType});
     return muonISOLSF_->evaluate({year, eta, pt, valType});
   }
   return 1.;
 };
   
-double MyCorrections::eval_puSF(double int1, std::string str1) {
+double MyCorrections::eval_puSF(double int1, const std::string& str1) {
   return puSF_->evaluate({int1, str1});
 };
 
