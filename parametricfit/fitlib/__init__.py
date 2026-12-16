@@ -6,6 +6,7 @@
   pdfDefinitions  signal and background PDFs, the candidate list
   dyCore          the Drell-Yan core families, dyexp and dypow
   prepareFits     input histograms, eras and luminosities
+  bdtBins         the BDT-bin cuts (SELMVA) and the check of a fit's cut
   makeWorkspaces  step of buildWorkspace.py: rebuild the models for Combine
   bwsHrare        step of buildWorkspace.py: write the datacard
 
