@@ -7,14 +7,16 @@ BINS_PER_GEV is read at call time, so sigFit.py --bins-per-gev (or a study)
 can override it by assigning config.BINS_PER_GEV.
 """
 
+import json
+import os
 import subprocess
+from datetime import datetime, timezone
+
+from . import bdtBins
 
 XLOW, XHIGH = 110.0, 150.0
-BINS_PER_GEV = 10         # 0.1 GeV bins, matching SIGfits.py and fitBkg.
-                          # Checked with a closure-test scan (see README):
-                          # unbiased at -0.11% +/- 0.25% on sigma. Anything
-                          # from 0.1 to 0.5 GeV is fine; 1.0 GeV biases sigma
-                          # by +2%. Override with --bins-per-gev.
+BINS_PER_GEV = 10         # 0.1 GeV bins, as analysis/FITS/SIGfits.py. Closure
+                          # scan: 0.1-0.5 GeV unbiased on sigma, 1 GeV +2%.
 
 MC_LIST = {
     "ggHcat":  ["ggH", "qqH", "VH", "ttH"],
@@ -30,10 +32,9 @@ MC_LIST = {
 def get_lumi(year, full_year=False):
     """Integrated luminosity (fb^-1) for a year.
 
-    By default that of the signal MC, so Run3 -> 2022 + 2023 + 2024 only.
-    full_year=True gives that of the data (Run3 -> 2022 ... 2026), which the
-    background fit reads and the signal yield is extrapolated to.
-    Imported lazily so --selftest does not pull in prepareFits.
+    By default that of the signal MC (Run3 -> 2022-2024); full_year=True
+    that of the data (Run3 -> 2022-2026). prepareFits is imported lazily,
+    so --selftest does not need it.
     """
     from .prepareFits import (get_lumi as _get_lumi, SIGNAL_YEAR_GROUPS,
                               DATA_YEAR_GROUPS)
@@ -54,3 +55,27 @@ def git_commit():
             stderr=subprocess.DEVNULL).decode().strip()
     except Exception:
         return "unknown"
+
+
+def read_json(path, missing=None):
+    """The JSON at path; with `missing`, stop with that hint if it is absent."""
+    if missing and not os.path.isfile(path):
+        raise SystemExit(f"missing {path}; {missing}")
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def write_json(path, obj):
+    """Write obj as sorted, indented JSON."""
+    with open(path, "w") as fh:
+        json.dump(obj, fh, indent=2, sort_keys=True)
+
+
+def provenance(category, binMVA, year, **extra):
+    """The provenance block of a fit JSON: when, which commit, the bin and
+    its BDT cut (bdtBins.selection_record), then `extra`."""
+    return {"written_utc": datetime.now(timezone.utc)
+                           .isoformat(timespec="seconds"),
+            "git_commit": git_commit(),
+            "category": category, "bin": binMVA, "year": year,
+            **bdtBins.selection_record(category, binMVA), **extra}

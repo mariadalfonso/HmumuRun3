@@ -1,54 +1,87 @@
 # Parametric fit framework
 
 H→μμ dimuon-mass fits: signal shapes from MC, a background envelope from the
-data sidebands, and the Combine inputs built from them.
+data sidebands, and the Combine inputs built from them. Every script's
+`--help` lists its options; this page is the workflow.
 
 ## Environments
 
-| | fits (`sigFit.py`, `mcCoreFit.py`, `bkgFit.py`) | everything else |
+| | fits (`sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `optimizeBins.py`) | everything else |
 |---|---|---|
 | where | conda (`pyenv`) | Combine container (v9.2.1) |
 | why | needs ROOT ≥ 6.28 | needs the Combine libraries (ROOT 6.22) |
 
-Enter the container from a clean shell. Otherwise conda's ROOT leaks in and
-`RooDoubleCBFast` fails to load.
+Enter the container from a clean shell, or conda's ROOT leaks in and
+`RooDoubleCBFast` fails to load. Run everything from `parametricfit/`.
 ```bash
 conda deactivate
 singularity shell --cleanenv -B /work -B /ceph --nv /work/submit/jaeyserm/software/docker/combine-standalone_v9.2.1.sif
 ```
-Run everything from `parametricfit/`.
 
 ## Layout
 
 | where | what |
 |---|---|
-| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `buildWorkspace.py`, `biasStudy.py` |
-| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `mcCore`, `gof` (the χ² goodness of fit), `prepareFits`, and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
+| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (`biasDiagnose.py`: why a bias cell fails; `submitBias.py`: on Slurm); `optimizeBins.py`: the BDT bins; `dyCoreCompare.py`: the FEWZ spline against the new FEWZ and DYTurbo DY shapes |
+| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `fewz_spline.root`, `fewz_smooth.csv` and `dyturbo_smooth.csv` (for `dyCoreCompare.py`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`fitlib/bkgOrders.py`) |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
 ## Workflow
 
-Example: ggHcat, BDT bins, full Run 3. For one bin use e.g. `-b incl`.
+Example: ggHcat, three BDT bins, full Run 3 (`-b incl` for one bin). Every
+step reads and writes `WS_<year>/` unless `--wsdir` says otherwise.
+
+**0. BDT bins** (conda, optional): the `discrMVA` boundaries that maximise
+the expected significance (Run 2 note AN-2019/124, Sec. 6.2). `--apply`
+writes the recommended split to `fitlib/bdt_bins.json`, which every fit then
+uses; commit it and rerun everything downstream in a new `--wsdir`. A guide:
+no background-shape uncertainty or systematics.
+```bash
+python optimizeBins.py -c ggHcat -y Run3            # look
+python optimizeBins.py -c ggHcat -y Run3 --apply    # use the recommended split
+```
+The fits record their cut (`provenance.selection`); later steps stop on an
+input made with another cut.
 
 **1. Fits** (conda)
 ```bash
 python sigFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
-python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
 for b in bdt0 bdt1 bdt2; do python bkgFit.py -c ggHcat -b $b -y Run3; done
 ```
-`mcCoreFit.py` is optional: without its output `bkgFit.py` prints a note and
-leaves out the `mcexp`/`mcpow`/`mcdy` families (`--no-mc-core` also does).
-Look for `CHECK THIS FIT` / `<-- check` in the output.
+- `sigFit.py`: a double-sided Crystal Ball per production mode, shape frozen
+  (`CMS_scale_m`, `CMS_res_m` float as nuisances). Shape from the 2022–2024
+  MC; 2025–2026 use 2024's yield per fb⁻¹.
+- `bkgFit.py`: fits the sidebands (110–120, 130–150 GeV) with the six
+  families of the note's single-function bias study (Sec. 6.4.1): BWZRedux,
+  BWZGamma, FEWZ × Bern, S-exp, S-pow, Landau × Bern. `--all-run2` adds the
+  rest of Sec. 5.3; `--extra-models` adds `dyexp`/`dypow` and, after
+  `mcCoreFit.py`, `mcexp`/`mcpow`/`mcdy`. Look for `CHECK THIS FIT` in the
+  output. Each run also redraws the note's Table 6.13 over the bins fitted
+  so far.
+
+How `bkgFit.py` chooses:
+- One order per family by F-test, among the orders that pass the χ²
+  goodness of fit (p > 0.01); a failed order ends its family. The envelope
+  is every family's pick; the lowest NLL + 0.5 × npar is the default
+  (`pdfindex` 0) and gives the Asimov and the yield.
+- Status 1 counts as converged (flagged; `--strict-status` for 0 only).
+  Each order is fitted from its default start and from the order below,
+  and the better fit is kept.
+- Bernstein coefficients are squares, c_k = p_k², so the background cannot
+  go negative (toy fits drove signed ones below zero under the peak).
+- The Landau of Landau × Bern sits at m_Z with its width fixed at 1 GeV: the
+  window sees only its tail, so a floating width was a flat direction.
 
 **2. Cards and workspace** (container)
 ```bash
 python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
 ```
-Runs `fitlib/makeWorkspaces.py`, `fitlib/bwsHrare.py`, `combineCards.py` and
-`text2workspace.py`, prints the yield table, and prints the commands below.
-`--dry-run` only prints the commands.
+Runs `fitlib/makeWorkspaces.py` (the models rebuilt from the JSONs with
+Combine's classes; nothing is refitted), `fitlib/bwsHrare.py` (the cards;
+background a free `rateParam`), `combineCards.py` and `text2workspace.py`,
+then prints the yields and the commands of step 3. `--dry-run` only prints.
 
-**3. Limit and significance** (container). Always use `-t -1`: the workspace
+**3. Limit and significance** (container). Always `-t -1`: the workspace
 holds the unblinded data.
 ```bash
 OPTS="--cminDefaultMinimizerStrategy 0 --X-rtd MINIMIZER_freezeDisassociatedParams \
@@ -58,72 +91,83 @@ combine -M AsymptoticLimits -m 125 -t -1 --run expected --rMin 0 -d WS_Run3/ggHc
 combine -M Significance -m 125 -t -1 --expectSignal 1 -d WS_Run3/ggHcat_bdt_Run3.root -n _ggHcat_bdt_Run3_sig $OPTS
 ```
 
-**4. Bias study** (container, hours: use tmux)
+**4. Bias study** (container). Bias = (μ_fit − μ_inj)/σ_μ; usable if
+|Bias| < 0.20. Toys come from the pre-fit model; finished jobs are skipped,
+so a crashed run resumes.
+
+The envelope (default): toys from each member, fitted with the envelope,
+median Bias.
 ```bash
 python -u biasStudy.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --ntoys 1000 -j 10
-python biasStudy.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --only report   # replot only; conda is fine
+python biasStudy.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --only report   # replot only
+```
+The note's single-function study (`--mode single`): every family's pick as a
+truth, each fitted with one function at a time; a truth × fit matrix of the
+mean Bias. A function is usable if it passes against every truth; the
+usable one with the highest expected significance is chosen.
+```bash
+python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --members families
+python -u biasStudy.py --mode single -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --ntoys 2000 -j 10
+```
+On Slurm (submit node, any environment): a prepare job per bin, an array of
+one task per (truth, fit), then the report. Scripts and logs in
+`<outdir>/slurm/`; resubmitting redoes only what is missing. Give each run
+its own `--plotdir`, or runs overwrite each other's plots.
+```bash
+python submitBias.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --ntoys 1000 --outdir BIAS
+```
+**Orders per bin.** When a bin needs other orders than its F-test picks,
+test them in a copy of the cards (`--order` sets a family's order in every
+bin of `-b`), then record the run that settles the bin in
+`fitlib/bkg_orders.json` and commit it. From then on `--members families`
+builds each bin with its own orders (`--order` overrides the file, `--ftest`
+ignores it):
+```bash
+python buildWorkspace.py -c ggHcat -b bdt3 -y Run3 --wsdir WS_test --members families --order exponential=3   # a test
+python -m fitlib.bkgOrders --from-run BIAS_bdt3_exp3 --chosen report   # record it (any environment)
+python -m fitlib.bkgOrders                                             # the table
+python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 bdt3 bdt4 -y Run3 --members families
+```
+`--chosen` is a record only: the limit cards are still built from the
+envelope.
+
+**Why a cell fails**: `biasDiagnose.py` plots, per truth and fit, one toy (or
+with `--asimov` the truth's Asimov) with the S+B fit, the fitted and true
+background under the peak, and the cell's pull and μ_fit distributions. Its
+fit is RooFit's with the nuisances at nominal, so μ_fit is close to
+combine's, not equal.
+```bash
+python biasDiagnose.py -c ggHcat -b bdt0 -y Run3 --outdir BIAS --asimov --r-width 30
+```
+
+**The Run 2 core-PDF** (note Sec. 6.4.2): one core shared by every bin (an
+envelope of BWZRedux, FEWZ × Bern3 and exp2) times a Bernstein shape
+modifier per bin, its order from an F-test in the simultaneous fit. Fit it
+in conda, then build and test it in the container:
+```bash
+python corePdfFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
+python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --members core
+python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --members families
+combine -M Significance -m 125 -t -1 --expectSignal 1 -d WS_Run3/ggHcat_bdt_Run3_core.root -n _ggHcat_bdt_Run3_core_sig $OPTS
+python -u biasStudy.py --mode core -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --ntoys 2000 -j 10
 ```
 
 ## Outputs
 
-In `WS_<year>/`, with `<tag>` = `<category>_<bin>_<year>`. Every script
-reads and writes there unless `--wsdir` says otherwise.
+In `WS_<year>/`, `<tag>` = `<category>_<bin>_<year>`:
 
 | file | from | content |
 |---|---|---|
-| `Signal_<tag>_params.json` | `sigFit.py` | shape parameters, yield per mode (`yields`) |
-| `MCcore_<tag>.json` | `mcCoreFit.py` | frozen MC cores, fit quality, MC tags per era |
-| `Bkg_<tag>_params.json` | `bkgFit.py` | envelope, fits, background yield (`normalization.value`) |
+| `Signal_<tag>_params.json` | `sigFit.py` | shape parameters, yield per mode |
+| `MCcore_<tag>.json` | `mcCoreFit.py` | frozen MC cores |
+| `Bkg_<tag>_params.json` | `bkgFit.py` | every fit, the envelope, F-test picks, background yield |
 | `Signal_/Bkg_<tag>_workspace.root` | `fitlib/makeWorkspaces.py` | models built with Combine's classes |
 | `datacard_<tag>.txt`, `workspace_<tag>_workspace.root` | `fitlib/bwsHrare.py` | per-bin card |
-| `datacard_<name>.txt`, `<name>.root` | `buildWorkspace.py` | combined card and workspace, e.g. `ggHcat_bdt_Run3` |
-| `Yields_<name>.json` | `buildWorkspace.py` | signal per mode and total, background, per bin and summed |
+| `datacard_<name>.txt`, `<name>.root`, `Yields_<name>.json` | `buildWorkspace.py` | combined card and workspace, yields |
 
-- Combine writes `higgsCombine*.root` to `parametricfit/`.
-- The bias study writes to `BIAS/<tag>/`.
-- Plots go to `~/public_html/HmumuFits/{signal_fits,bkg_fits,bias}/<category>/`,
-  and `~/public_html/HmumuFits/mc_core/` for `mcCoreFit.py`.
-
-## What the scripts do
-
-- **`sigFit.py`**: fits a double-sided Crystal Ball to each production mode's
-  MC and freezes the shape.
-  - `CMS_scale_m` and `CMS_res_m` stay floating as nuisances.
-  - The shape is fitted on the 2022–2024 MC. The yield covers every data era:
-    2025–2026 use 2024's yield per fb⁻¹ (`signal_yield_scales` in
-    `fitlib/prepareFits.py`).
-- **`mcCoreFit.py`**: fits the weighted Drell–Yan MC of each bin
-  (`BKG_DY_TAGS` in `fitlib/prepareFits.py`: QCD DY, plus EWK Z in VBF,
-  from samples generated with 105 < m_μμ < 160 GeV) over 110–150 GeV with three smooth cores, as flashgg does for ggH: 2Exp,
-  2Pow, and the LO DY core × (1 + Cheb3). The values are frozen; only the
-  shape is used.
-  - `--all-bkg-mc` fits the total background MC (`BKG_MC_TAGS`) instead.
-  - A core is frozen only if it passes a goodness-of-fit test against the
-    MC: χ² with bins merged to ~9 effective entries each, p > 0.01 (the
-    same test and cut as `bkgFit.py` on data, `fitlib/gof.py`). A bin with
-    too little MC to test gets no MC cores.
-- **`bkgFit.py`**: fits the sidebands (110–120 and 130–150 GeV) with
-  Bernstein, exponential and power-law sums, with a Drell–Yan core
-  times exp(Chebyshev) or a power law (`dyexp`, `dypow`), and with each
-  frozen MC core times exp(Chebyshev) (`mcexp`, `mcpow`, `mcdy`).
-  - The F-test picks one order per family; a goodness-of-fit cut builds the
-    envelope. Failed fits are dropped.
-  - The member with the lowest NLL + 0.5 × npar, as Combine compares them,
-    is the default (`pdfindex` 0): the Asimov and the yield come from it.
-  - The yield is extrapolated over 110–150 GeV.
-- **`fitlib/makeWorkspaces.py`**: rebuilds both models from the JSONs with Combine's
-  classes. Nothing is refitted.
-- **`fitlib/bwsHrare.py`**: a copy of `analysis/FITS/bwsHrare.py`.
-  - Signal rates come from the workspace norms; the background is a free
-    `rateParam`.
-  - It adds the lumi and BR uncertainties, `CMS_scale_m` / `CMS_res_m` as
-    `param 0 1`, and `pdfindex_<tag> discrete`.
-  - Shapes paths are relative to `parametricfit/`, so run combine from there.
-- **`biasStudy.py`**: for each envelope member, generates toys from that
-  member and fits them with the full envelope.
-  - Bias = (μ_fit − μ_inj)/σ_μ. Every member needs |median Bias| < 0.20.
-  - Toys come from the pre-fit model, so the blinded region is never fitted.
-  - Finished jobs are skipped, so a crashed run resumes.
+`--members families` and `core` write the same files with `_families` /
+`_core`. Combine writes `higgsCombine*.root` to `parametricfit/`; the bias
+study writes to `--outdir`; plots go to `~/public_html/HmumuFits/`.
 
 ## Status (2026-10-29)
 
@@ -134,32 +178,8 @@ Expected results for ggHcat, all from Asimov:
 | median expected limit | r < 1.76 | r < 1.39 | r < 0.85 |
 | expected significance | | 1.57σ | 2.33σ |
 
-The significance scales less than √L between 2024 and Run 3; still to check.
-
-- Bernstein orders stop at 5.
-- `--algo singles` misses the low-side errors; use `--algo grid`.
-- `analysis/FITS/combineCommand.sh` still uses the old `analysis/FITS/` layout.
-
-## Options
-
-**`sigFit.py`**
-- `-c`, `-b`, `-s`: categories, bins and modes. All modes by default; keep it
-  that way for the chain.
-- `-y`: era or group, e.g. `2024`, `Run3`.
-- `--wsdir` (default `WS_<year>`), `--plotdir`, `--pdf`.
-- `--no-freeze`: leave the shape floating.
-- `--selftest`: closure test.
-
-**`buildWorkspace.py`**: `-c`, `-b`, `-y`, `--wsdir` (default `WS_<year>`),
-`--name`, `--dry-run`.
-
-**`biasStudy.py`**
-- `-c`, `-b`, `-y`.
-- `--carddir`: default `WS_<year>`. For old cards use
-  `../analysis/FITS/workspaces`.
-- `--outdir`, `--plotdir`.
-- `--inject`: injected r, default 1.
-- `--ntoys` (default 1000), `--toys-per-job` (100), `-j`.
-- `--rrange`: fixed r range.
-- `--threshold`: default 0.20.
-- `--combine-opts`, `--seed`, `--force`, `--dry-run`, `--only run|report`.
+- The significance scales less than √L between 2024 and Run 3; to check.
+- `--algo singles` reports an interval reaching the r range's edge as the
+  edge, so `biasStudy.py` uses a wide r range (`--r-width`).
+- `analysis/FITS/combineCommand.sh` still uses the old `analysis/FITS/`
+  layout; for those cards pass `biasStudy.py --carddir ../analysis/FITS/workspaces`.

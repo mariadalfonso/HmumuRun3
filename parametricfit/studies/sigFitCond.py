@@ -11,33 +11,20 @@ Model
 
     P(r)     = RooKeysPdf, from the MC distribution of r
 
-CONDITIONAL-ONLY: the fit declares
-`r` a conditional observable, so P(r) cancels from the likelihood and
-never enters it. Consequences:
+r is a conditional observable, so P(r) cancels from the likelihood: mean,
+the tails and kappa come from the conditional shape alone, and no
+background resolution model is needed. P(r) is still built, to project the
+model onto the mass axis for the plots (and for toys). Double-sided: the 1D
+fits give alpha_lo ~ 1.35 and alpha_hi ~ 1.65, so both tails matter.
 
-  * mean, alphaL, nL, alphaR, nR and kappa are determined by the
-    conditional shape alone;
-  * no background resolution model is needed, which is the whole reason
-    to start here rather than with the full 2D fit;
-  * P(r) is still built, because it is needed to PROJECT the model onto
-    the mass axis for plotting, and later for toys.
+The numbers to look at
+----------------------
+    kappa ~ 1: the per-event error is calibrated in absolute terms (the 1D
+    sigma 1.495 GeV for ggHcat 2024 and median r ~0.012 give 0.997).
 
-Double-sided, not the single-tail RooCBShape: the 1D fits give
-alpha_lo ~ 1.35 and alpha_hi ~ 1.65, so both tails carry weight and a
-one-sided CB would fit worse than the model this is meant to improve on.
-
-The number to look at
----------------------
-    kappa ~ 1  means the per-event error is correctly calibrated in
-    absolute terms. From the 1D fits (sigma = 1.495 GeV for ggHcat 2024)
-    and the median r (~0.012), kappa = 1.495/(0.012*125) = 0.997 is the
-    expectation. A kappa far from 1 says the propagated error is
-    mis-scaled, and the conditional model inherits that.
-
-The second number is chi2/ndf of the projected model, against 4.73 for
-the 1D double-sided CB on the same sample. If the coherent wave through
-121-135 GeV does not flatten, the single-width assumption was not causing
-it and this does not fix it.
+    chi2/ndf of the projected model against the binned 1D DSCB fitted to
+    the same events (--no-1d to skip): if the coherent wave through 121-135
+    GeV does not flatten, the single width was not causing it.
 
 Usage
 -----
@@ -47,7 +34,7 @@ Usage
 """
 
 import argparse
-import json
+import math
 import os
 from datetime import datetime, timezone
 
@@ -59,8 +46,6 @@ from fitlib import pdfDefinitions as pdefs
 from fitlib.prepareFits import ROOTFILES_DIR, get_selection, get_signal_files
 
 
-ROOT.gROOT.SetBatch(True)
-
 # ---------------------------------------------------------------------------
 # configuration
 # ---------------------------------------------------------------------------
@@ -69,53 +54,35 @@ MASSCOL = "HiggsCandCorrMass"
 RELERRCOL = "HiggsCandCorrMassErr"      # relative, and paired with the above
 WEIGHTCOL = "w_allSF"
 
-# Range of r kept in the fit.
-#
-# Set WIDE by default, so the conditional fit uses the same events as the
-# 1D fit and the two are comparable. The badly measured tail is not junk --
-# it is exactly the population the conditional model handles better than a
-# single width -- so cutting it would both bias the comparison and discard
-# the method's advantage.
-#
-# The only hard requirement is r > 0, or sigma_CB = 0. The upper edge
-# exists because a RooRealVar needs a range and RooKeysPdf is built over
-# it; a very long sparse tail degrades the kernel bandwidth in the
-# populated region. 0.10 is ~8x the median (~0.012), well clear of the
-# bulk. Tighten it only for the kernel estimate, never for the fit; the
-# fraction of events the window drops is printed at load time.
+# Range of r kept in the fit: wide, so it uses the 1D fit's events (the badly
+# measured tail is what the conditional model handles better). r > 0 is the
+# only hard limit; R_HI (~8x the median) bounds the RooRealVar and the
+# kernel estimate. The fraction dropped is printed at load time.
 R_LO, R_HI = 1e-4, 0.10
 
 # narrower window used only for DRAWING the resolution distribution
 R_PLOT_HI = 0.05
 R_NBINS = 100
 
-# Unbinned conditional fits are O(N) per likelihood call, and RooKeysPdf is
-# O(N) per EVALUATION. Both need a cap.
-# The binned 1D reference runs on the SAME subsample, so the comparison is
-# fair at any size and neither fit needs full statistics. 200k keeps the
-# unbinned fit to minutes while leaving plenty of power to see the
-# percent-level shape structure the comparison is about.
+# The unbinned fit is O(N) per likelihood call and RooKeysPdf O(N) per
+# evaluation, so both are capped; the 1D reference uses the same subsample.
 MAX_EVENTS = 200000        # events loaded into the RooDataSet
 KEYS_MAX = 30000           # events used to build the kernel estimate
 KEYS_RHO = 1.0             # RooKeysPdf bandwidth scale
 
-# kappa: the scale between the propagated per-event error and the fitted
-# width. Expected near 1; the range is deliberately wide enough to show a
-# gross mis-scaling rather than hide it on a bound.
+# kappa: fitted width / propagated per-event error, expected near 1; the
+# range is wide so a gross mis-scaling shows rather than sits on a bound.
 KAPPA_START, KAPPA_LO, KAPPA_HI = 1.0, 0.3, 3.0
 
-# Optional intrinsic floor added in quadrature:
-#     sigma_CB = sqrt((kappa * r * MH)^2 + c^2)
-# The plain model forces the width proportional to r through the origin.
-# If the true width has a constant contribution that MinvErr does not
-# propagate -- angular resolution, FSR, the beamspot correlation -- that
-# rigidity makes the conditional fit WORSE than a free single width, even
-# though it has the same number of parameters. A significant c says so.
+# --offset: an intrinsic floor in quadrature, sigma_CB = sqrt((kappa*r*MH)^2
+# + c^2), for a constant contribution the per-event error does not carry
+# (angles, FSR, the beamspot); a significant c says the width is not
+# proportional to r through the origin.
 OFFSET_START, OFFSET_LO, OFFSET_HI = 0.3, 0.0, 2.0
 
 MODES = config.MC_LIST
 
-# ratio panel range, as in sigFit
+# ratio panel range
 RATIO_Y_RANGE = (0.0, 2.0)
 
 
@@ -124,12 +91,7 @@ RATIO_Y_RANGE = (0.0, 2.0)
 # ---------------------------------------------------------------------------
 
 def load_dataset(x, r, w, category, binMVA, year, sig, max_events, seed=0):
-    """Unbinned RooDataSet in (m, r), weighted.
-
-    The conditional fit needs the per-event r, so sigFit's binned path does
-    not carry over. Values come through numpy rather than a RooFit import
-    loop, which is far faster for ~1e6 rows.
-    """
+    """Unbinned, weighted RooDataSet in (m, r), through numpy."""
     try:
         files = get_signal_files(sig, category, year, ROOTFILES_DIR)
         cut = get_selection(category, binMVA or "incl")
@@ -173,9 +135,7 @@ def load_dataset(x, r, w, category, binMVA, year, sig, max_events, seed=0):
     if n_tot == 0:
         raise SystemExit("no events survive the selection")
 
-    # What the r window costs, relative to the mass window alone. The 1D
-    # fit applies no r requirement, so this is the size of the only
-    # selection difference between the two.
+    # what the r window drops: the only selection difference from the 1D fit
     n_mass = df_mass_only.Count().GetValue()
     if n_mass:
         lost = n_mass - n_tot
@@ -186,8 +146,7 @@ def load_dataset(x, r, w, category, binMVA, year, sig, max_events, seed=0):
             print("  NOTE: this is the only selection difference from the "
                   "1D fit; widen R_HI to make them identical")
 
-    # Subsample if needed. Random, not the first N: the snapshots are
-    # ordered by era, so a head slice would not represent the mixture.
+    # random subsample: the snapshots are ordered by era
     if n_tot > max_events:
         rng = np.random.default_rng(seed)
         idx = rng.choice(n_tot, size=max_events, replace=False)
@@ -205,12 +164,8 @@ def load_dataset(x, r, w, category, binMVA, year, sig, max_events, seed=0):
 
 
 def build_dataset(x, r, w, m_all, r_all, w_all, category):
-    """RooDataSet from numpy arrays.
-
-    RooDataSet.from_numpy (ROOT >= 6.30) fills in one call; the row-by-row
-    loop below is the fallback and is minutes slower at 200k rows -- often
-    slower than the fit itself.
-    """
+    """RooDataSet from numpy arrays: RooDataSet.from_numpy where it works,
+    else (older ROOT) a much slower row-by-row loop."""
     name = f"data_{category}"
     if hasattr(ROOT.RooDataSet, "from_numpy"):
         try:
@@ -230,13 +185,7 @@ def build_dataset(x, r, w, m_all, r_all, w_all, category):
 
 
 def effective_entries(w_values):
-    """N_eff = (sum w)^2 / sum w^2.
-
-    How many unweighted events would give the same statistical power. Not
-    the same as the raw count when the weights vary, and not the same as
-    the yield at all -- for these samples the weights are ~6e-4, so the
-    yield is a few hundred while N_eff is in the hundreds of thousands.
-    """
+    """N_eff = (sum w)^2 / sum w^2, the equivalent unweighted statistics."""
     sw = float(np.sum(w_values))
     sw2 = float(np.sum(np.square(w_values)))
     return (sw * sw / sw2) if sw2 > 0 else 0.0
@@ -274,10 +223,8 @@ def make_cond_pdf(x, r, tag, scale_unc=None, res_unc=None,
         mean        = (cb_mu + MH - MH_REF) * (1 + scale_unc * CMS_scale_m)
         sigma_CB(r) = kappa * r * MH * (1 + res_unc * CMS_res_m)
 
-    The width is a FUNCTION OF THE CONDITIONAL OBSERVABLE, not a fitted
-    constant. Note MH and not the observable m: if the width depended on m
-    the conditional PDF's normalisation would itself depend on m and the fit
-    would be silently wrong.
+    MH, not the observable m: a width depending on m would make the
+    conditional PDF's normalisation depend on m.
     """
     scale_unc = pdefs.SCALE_UNC if scale_unc is None else scale_unc
     res_unc = pdefs.RES_UNC if res_unc is None else res_unc
@@ -343,16 +290,10 @@ def make_cond_pdf(x, r, tag, scale_unc=None, res_unc=None,
 
 def make_keys_pdf(r, r_values, w_values, tag, n_max=KEYS_MAX, rho=KEYS_RHO,
                   seed=0):
-    """RooKeysPdf for the relative resolution, from a subsample.
-
-    Two practical points:
-      * RooKeysPdf sums a kernel over EVERY event on every evaluation, so
-        it is capped at n_max. It does not enter the conditional
-        likelihood, but it is evaluated for plotting and toys.
-      * MirrorLeft: r is bounded below and piles up near its mode, so
-        without mirroring the kernel leaks past the boundary and biases the
-        low-r edge downwards.
-    """
+    """RooKeysPdf for the relative resolution, from a weighted subsample of
+    at most n_max events (it sums a kernel over every event per
+    evaluation). MirrorLeft: r is bounded below, and the kernel would leak
+    past the boundary."""
     n = len(r_values)
     if n > n_max:
         rng = np.random.default_rng(seed)
@@ -377,12 +318,8 @@ def make_keys_pdf(r, r_values, w_values, tag, n_max=KEYS_MAX, rho=KEYS_RHO,
 
 
 def mass_histo(m_values, w_values, name, nbins=None):
-    """TH1 of the mass from the SAME arrays the unbinned fit uses.
-
-    This is what makes the comparison honest: the binned and unbinned fits
-    then see identical events with identical weights, so chi2/ndf is
-    comparable without either having to run at full statistics.
-    """
+    """TH1 of the mass from the same arrays the unbinned fit uses, so the
+    binned and unbinned chi2/ndf compare."""
     nbins = nbins or int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
     h = ROOT.TH1D(name, "", nbins, config.XLOW, config.XHIGH)
     h.SetDirectory(0)
@@ -394,12 +331,8 @@ def mass_histo(m_values, w_values, name, nbins=None):
 
 def fit_1d_reference(x1d, m_values, w_values, tag, label, plotdir, year,
                      save_pdf):
-    """sigFit's ordinary binned 1D fit, on the same subsample.
-
-    Uses signal.fit_one unchanged, so the reference really is the 1D model
-    and not a reimplementation of it. A separate observable and a distinct
-    tag keep the RooFit names from clashing with the conditional model's.
-    """
+    """signal.fit_one's binned 1D fit on the same subsample (its own
+    observable and tag, so the RooFit names do not clash)."""
     h = mass_histo(m_values, w_values, f"h1d_{tag}")
     out = signal.fit_one(x1d, h, f"{tag}_1d", label, plotdir,
                      freeze=False, year=year, save_pdf=save_pdf)
@@ -419,23 +352,17 @@ def fit_1d_reference(x1d, m_values, w_values, tag, label, plotdir, year,
 
 
 def mismatch_metrics(data_y, data_e, fit_y):
-    """Quantify the leftover mismatch, three ways.
+    """The leftover mismatch:
 
-    chi2_ndf    mean squared pull. Scales with N, so only comparable
-                between fits on the SAME events.
+    chi2_ndf    mean squared pull; scales with N, so compare fits on the
+                same events only.
     pull_width  sqrt(<p^2>); 1 for a correct model. Same N dependence.
     frac_rms    sqrt(<(d/f - 1)^2> - <e^2/f^2>), the statistics-subtracted
-                RMS of the Template/Fit deviation. Reads as "the fit is
-                wrong by X% RMS" and does NOT depend on N -- the number to
-                quote when comparing models, or the same model at
-                different statistics.
-    runs_z      runs test on the pull signs. Near 0 means the deviations
-                alternate randomly; strongly negative means they come in
-                long same-sign stretches, i.e. coherent structure. This is
-                what "did the wave flatten" actually means.
+                RMS of Template/Fit - 1; independent of N.
+    runs_z      runs test on the pull signs: ~0 random, strongly negative
+                for long same-sign stretches (coherent structure).
     acf1        lag-1 autocorrelation of the pulls, same question.
     """
-    import math
     p, ratio_dev, stat_var = [], [], []
     for d, e, f in zip(data_y, data_e, fit_y):
         if e <= 0 or d <= 0 or f <= 0:
@@ -471,28 +398,19 @@ def mismatch_metrics(data_y, data_e, fit_y):
 
 
 def binned_expectation(hist, pdf, x, norm):
-    """Expected counts per bin for an ordinary 1D pdf, for the metrics."""
-    b_lo, b_hi = signal.range_bins(hist)
-    nset = ROOT.RooArgSet(x)
-    saved = x.getVal()
+    """(centres, contents, errors, expected) per bin, for the metrics."""
     xs, ys, es, fs = [], [], [], []
-    for i in range(b_lo, b_hi + 1):
-        x.setVal(hist.GetBinCenter(i))
+    for i, f in signal.expected_counts(hist, pdf, x, norm):
         xs.append(hist.GetBinCenter(i))
         ys.append(hist.GetBinContent(i))
         es.append(hist.GetBinError(i))
-        fs.append(norm * pdf.getVal(nset) * hist.GetBinWidth(i))
-    x.setVal(saved)
+        fs.append(f)
     return xs, ys, es, fs
 
 
 def plot_ratio_overlay(cond, ref1d, label, outbase, year, save_pdf):
-    """Both Template/Fit curves on one panel.
-
-    The single most direct answer to the question: if the conditional
-    model has flattened the wave, its points scatter about 1 where the 1D
-    points still swing coherently.
-    """
+    """Both Template/Fit curves on one panel: a flattened wave scatters
+    about 1 where the 1D points still swing coherently."""
     keep = []
     frame = ROOT.TH1F("ovr_frame", ";m_{#mu#mu} [GeV];Template/Fit",
                       1, config.XLOW, config.XHIGH)
@@ -500,18 +418,13 @@ def plot_ratio_overlay(cond, ref1d, label, outbase, year, save_pdf):
     frame.SetStats(0)
     frame.SetMinimum(0.80)
     frame.SetMaximum(1.20)
-    style._style_ratio_axis(frame.GetXaxis(), 1.15)
-    style._style_ratio_axis(frame.GetYaxis(), 1.60)
+    style.style_axes(frame)
 
-    c = _single_canvas("c_ratio_overlay")
+    c = style.canvas("c_ratio_overlay", ticks=True)
     frame.Draw()
 
-    leg = ROOT.TLegend(style.PAD_LEFT_MARGIN + 0.04, 0.72,
-                       style.PAD_LEFT_MARGIN + 0.46, 0.86)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.028)
+    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04, 0.72,
+                       style.PAD_LEFT_MARGIN + 0.46, 0.86, 0.028)
 
     for (xs, ys, es, fs), col, name in (
             (cond, style.fit_color(), "conditional"),
@@ -538,19 +451,9 @@ def plot_ratio_overlay(cond, ref1d, label, outbase, year, save_pdf):
     one.Draw("same")
     leg.Draw()
     keep += [frame, leg, one, style.cms_label(c, year)]
-
-    tex = ROOT.TLatex()
-    tex.SetNDC()
-    tex.SetTextFont(42)
-    tex.SetTextSize(style.ANN_TEXT_SIZE)
-    dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
-    for i, ln in enumerate(style.header_lines(label)):
-        tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.88 - i * dy, ln)
-    keep.append(tex)
-
-    c.SaveAs(f"{outbase}_ratio_overlay.png")
-    if save_pdf:
-        c.SaveAs(f"{outbase}_ratio_overlay.pdf")
+    keep.append(style.text_lines(style.header_lines(label),
+                                 style.PAD_LEFT_MARGIN + 0.04, 0.88))
+    style.save(c, f"{outbase}_ratio_overlay", save_pdf)
     del c
 
 
@@ -558,29 +461,13 @@ def plot_ratio_overlay(cond, ref1d, label, outbase, year, save_pdf):
 # plots
 # ---------------------------------------------------------------------------
 
-def _single_canvas(name, right=None):
-    c = ROOT.TCanvas(name, "", style.CANVAS_W, style.CANVAS_H)
-    c.SetTopMargin(style.PAD_TOP_MARGIN)
-    c.SetBottomMargin(style.PAD_BOTTOM_MARGIN)
-    c.SetLeftMargin(style.PAD_LEFT_MARGIN)
-    c.SetRightMargin(style.PAD_RIGHT_MARGIN if right is None else right)
-    c.SetTickx()
-    c.SetTicky()
-    return c
-
-
 def plot_mass_projection(x, r, data, pdf, nom, label, outbase, year,
                          save_pdf, n_eff=0.0, nbins=None):
     """Mass projection of the conditional model, with ratio and pull.
 
-    The curve is the model AVERAGED OVER THE OBSERVED r VALUES
-    (ProjWData), which is what a conditional model predicts for the
-    marginal mass distribution -- not the model at any single r.
-
-    The ratio and pull are read off the RooPlot's own histogram and curve,
-    using RooCurve::average over each bin. That avoids re-deriving the
-    normalisation by hand, and avoids the bin/curve-point misalignment that
-    indexing into the curve would risk.
+    The curve is the model averaged over the observed r (ProjWData), the
+    conditional model's marginal mass prediction. The ratio uses the
+    RooPlot's own histogram and RooCurve::average over each bin.
     """
     nbins = nbins or int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
     x.setBins(nbins)
@@ -607,9 +494,7 @@ def plot_mass_projection(x, r, data, pdf, nom, label, outbase, year,
     ratio = ROOT.TH1D(f"ratio_{outbase.split('/')[-1]}", "",
                       nbins, config.XLOW, config.XHIGH)
     ratio.SetDirectory(0)
-    # GetPointX/GetPointY rather than GetPoint(i, x&, y&): the
-    # pass-by-reference form needs ctypes.c_double in PyROOT and is easy
-    # to get wrong.
+    # GetPointX/Y: GetPoint(i, x&, y&) needs ctypes in PyROOT
     bin_x, bin_y, bin_e, bin_f = [], [], [], []
     for i in range(h.GetN()):
         xv = h.GetPointX(i)
@@ -628,33 +513,13 @@ def plot_mass_projection(x, r, data, pdf, nom, label, outbase, year,
         ratio.SetBinContent(b, yv / f)
         ratio.SetBinError(b, ey / f)
 
-    ratio.SetMarkerStyle(style.DATA_MARKER_STYLE)
-    ratio.SetMarkerSize(style.DATA_MARKER_SIZE)
-    ratio.SetMarkerColor(ROOT.kBlack)
-    ratio.SetLineColor(ROOT.kBlack)
+    style._style_lower_marker(ratio, line_width=False)
     ratio.GetYaxis().SetRangeUser(*RATIO_Y_RANGE)
     ratio.SetTitle(";m_{#mu#mu} [GeV];Template/Fit")
     style._style_ratio_axis(ratio.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
     style._style_ratio_axis(ratio.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
 
-    pull_frame = x.frame(ROOT.RooFit.Title(""))
-    ph = frame.pullHist("dat", "fit")
-    for i in range(ph.GetN() - 1, -1, -1):
-        if ph.GetErrorYhigh(i) <= 0 and ph.GetErrorYlow(i) <= 0:
-            ph.RemovePoint(i)
-    ph.SetMarkerStyle(style.DATA_MARKER_STYLE)
-    ph.SetMarkerSize(style.DATA_MARKER_SIZE)
-    ph.SetMarkerColor(ROOT.kBlack)
-    ph.SetLineColor(ROOT.kBlack)
-    pull_frame.addPlotable(ph, "P")
-    pull_frame.SetMinimum(-6.0)
-    pull_frame.SetMaximum(6.0)
-    # exactly sigFit's label, so the two pull panels are comparable at a
-    # glance rather than needing the axis read each time
-    pull_frame.GetYaxis().SetTitle("#frac{Template#minusFit}{#deltaTemplate}")
-    pull_frame.GetXaxis().SetTitle("m_{#mu#mu} [GeV]")
-    style._style_ratio_axis(pull_frame.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
-    style._style_ratio_axis(pull_frame.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
+    pull_frame = signal.pull_frame_of(x, frame, ndiv=None, line_width=False)
 
     frame.SetTitle(f";;Events / {bw:.2f} GeV")
     style._style_ratio_axis(frame.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
@@ -662,106 +527,44 @@ def plot_mass_projection(x, r, data, pdf, nom, label, outbase, year,
     frame.GetXaxis().SetTitleSize(0)
     frame.SetMaximum(1.1 * frame.GetMaximum()) # headroom
 
-    os.makedirs(os.path.dirname(outbase), exist_ok=True)
-    for kind, lower, central, guides, draw in (
-            ("ratio", ratio, 1.0, style.RATIO_GUIDES, "pe"),
-            ("pull", pull_frame, 0.0, style.PULL_GUIDES, "")):
-        canvas, outer, pad1, pad2 = style.make_canvas_pads(f"c_cond_{kind}")
-        pad1.cd()
-        frame.Draw()
-        keep_txt = _annotate(nom, chi2_ndf, data.sumEntries(),
-                             data.numEntries(), n_eff, label)
-        keep_cms = style.cms_label(pad1, year)
-        keep_leg = signal.fit_legend(frame,
-                                 model="DSCB model (#sigma = #kappa r M_{H})")
-
-        pad2.cd()
-        lower.Draw(draw)
-        l0 = ROOT.TLine(config.XLOW, central, config.XHIGH, central)
-        l0.SetLineColor(style.fit_color())
-        l0.SetLineWidth(2)
-        l0.Draw("same")
-        lines = [l0]
-        for gy in guides:
-            ln = ROOT.TLine(config.XLOW, gy, config.XHIGH, gy)
-            ln.SetLineColor(11)
-            ln.SetLineStyle(ROOT.kDashed)
-            ln.Draw("same")
-            lines.append(ln)
-
-        canvas.Update()
-        canvas.SaveAs(f"{outbase}_{kind}.png")
-        if save_pdf:
-            canvas.SaveAs(f"{outbase}_{kind}.pdf")
-        del keep_txt, keep_cms, keep_leg, lines, pad1, pad2, outer, canvas
-
+    signal._draw_panels(
+        frame, ((ratio, "pe"), (pull_frame, "")), "c_cond", outbase, save_pdf,
+        lambda pad: (
+            _annotate(nom, chi2_ndf, data.sumEntries(), data.numEntries(),
+                      n_eff, label),
+            style.cms_label(pad, year),
+            signal.fit_legend(frame,
+                              model="DSCB model (#sigma = #kappa r M_{H})")),
+        guide_width=False)
     return chi2_ndf, (bin_x, bin_y, bin_e, bin_f)
 
 
-def _annotate(nom, chi2_ndf, yield_, n_mc, n_eff, label):
-    """Parameter block. kappa first: it is the number this fit is for."""
-    latex = ROOT.TLatex()
-    latex.SetNDC()
-    latex.SetTextFont(42)
-    latex.SetTextSize(style.ANN_TEXT_SIZE)
-    left = style.PAD_LEFT_MARGIN + 0.05
-    dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
-    for i, line in enumerate(style.header_lines(label)):
-        latex.DrawLatex(left, 0.85 - i * dy, line)
+COND_LABELS = {"kappa": ("#kappa", ""), "c0": ("c_{0}", "GeV"),
+               "mu": ("#mu", "GeV"),
+               "alphaL": ("#alpha_{lo}", ""), "nL": ("n_{lo}", ""),
+               "alphaR": ("#alpha_{high}", ""), "nR": ("n_{high}", "")}
 
-    labels = {"kappa": ("#kappa", ""), "c0": ("c_{0}", "GeV"),
-              "mu": ("#mu", "GeV"),
-              "alphaL": ("#alpha_{lo}", ""), "nL": ("n_{lo}", ""),
-              "alphaR": ("#alpha_{high}", ""), "nR": ("n_{high}", "")}
-    latex.SetTextSize(style.PARAM_TEXT_SIZE)
-    latex.SetTextAlign(12)
-    right = 1.0 - style.PAD_RIGHT_MARGIN - 0.36
-    # three different things, and they are easy to confuse:
-    #   yield  sum of weights = expected signal events (NOT fitted: this
-    #          fit is not extended)
-    #   N_MC   raw simulated events that entered the fit
-    #   N_eff  (sum w)^2 / sum w^2, the statistical power
-    lines = [f"yield = {yield_:.1f}",
-             f"N_{{MC}} = {n_mc:.0f}",
-             f"N_{{eff}} = {n_eff:.0f}"]
+
+def _annotate(nom, chi2_ndf, yield_, n_mc, n_eff, label):
+    """Parameter block, kappa first. yield: the sum of weights (not fitted:
+    the fit is not extended); N_MC: raw events; N_eff: (sum w)^2/sum w^2."""
     order = ["kappa"] + (["c0"] if "c0" in nom else []) + \
             ["mu", "alphaL", "nL", "alphaR", "nR"]
-    for k in order:
-        v = nom[k]
-        lab, unit = labels[k]
-        txt = signal.fmt_with_unc(lab, v.getVal(), v.getError(), unit)
-        if signal.near_bound(v):
-            txt += " #color[2]{(bound)}"
-        lines.append(txt)
-    lines.append(f"#chi^{{2}}/ndf = {chi2_ndf:.2f}")
-    pdy = style.LINE_SPACING * style.PARAM_TEXT_SIZE
-    for i, line in enumerate(lines):
-        latex.DrawLatex(right, 0.86 - i * pdy, line)
-    return latex
+    return signal.param_block(nom, chi2_ndf, label,
+                              [f"yield = {yield_:.1f}",
+                               f"N_{{MC}} = {n_mc:.0f}",
+                               f"N_{{eff}} = {n_eff:.0f}"],
+                              order, COND_LABELS, y=0.86)
 
 
 def plot_resolution(r, r_values, w_values, keys, label, outbase, year,
                     save_pdf, n_curve=400):
-    """Kernel estimate over the MC distribution of r -- a validation plot.
+    """Validation of the kernel estimate: the weighted MC density of r
+    (points) and the RooKeysPdf (line).
 
-    Black points: the weighted MC distribution of sigma_m/m, normalised to
-    a probability density. Red line: the RooKeysPdf built from a subsample
-    of the same events. They should lie on top of each other; where they
-    do not, the kernel is not describing the distribution and anything
-    later that uses it (toys, a full 2D fit) inherits the discrepancy.
-
-    Two things have to match for the comparison to be meaningful:
-
-      * The NORMALISATION RANGE. RooKeysPdf is normalised over the whole
-        of r's range, so the histogram must be too -- normalising it over
-        a narrower display window would scale it up and the curve would
-        sit below the points for no reason. Filled over the full range,
-        then the x axis is zoomed for display.
-
-      * The DRAWING. A RooPlot cannot be overlaid on a TH1 with "same":
-        it brings its own frame and its own axis scaling. The kernel is
-        evaluated into a TGraph instead, which is drawn in the pad's own
-        coordinates like any other graph.
+    The histogram is normalised over r's full range, as the pdf, and only
+    the axis zoomed; the kernel is drawn as a TGraph (a RooPlot cannot be
+    overlaid on a TH1).
     """
     nb = 2 * R_NBINS
     h = ROOT.TH1D("h_r", "", nb, R_LO, R_HI)     # FULL range, as the pdf
@@ -771,13 +574,9 @@ def plot_resolution(r, r_values, w_values, keys, label, outbase, year,
     if h.Integral() > 0:
         h.Scale(1.0 / h.Integral() / h.GetBinWidth(1))   # -> density
 
-    h.SetMarkerStyle(style.DATA_MARKER_STYLE)
-    h.SetMarkerSize(style.DATA_MARKER_SIZE)
-    h.SetMarkerColor(ROOT.kBlack)
-    h.SetLineColor(ROOT.kBlack)
+    style._style_lower_marker(h, line_width=False)
     h.SetTitle(";#sigma_{m}/m;probability density")
-    style._style_ratio_axis(h.GetXaxis(), 1.15)
-    style._style_ratio_axis(h.GetYaxis(), 1.60)
+    style.style_axes(h)
     h.GetXaxis().SetRangeUser(R_LO, R_PLOT_HI)   # zoom, do not renormalise
 
     # the kernel, evaluated point by point
@@ -798,34 +597,21 @@ def plot_resolution(r, r_values, w_values, keys, label, outbase, year,
 
     h.SetMaximum(1.35 * ymax)
 
-    c = _single_canvas("c_res")
+    c = style.canvas("c_res", ticks=True)
     h.Draw("pe")
     g.Draw("L SAME")
 
-    leg = ROOT.TLegend(1.0 - style.PAD_RIGHT_MARGIN - 0.42, 0.68,
-                       1.0 - style.PAD_RIGHT_MARGIN - 0.03, 0.80)
-    leg.SetBorderSize(0)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.028)
+    leg = style.legend(1.0 - style.PAD_RIGHT_MARGIN - 0.42, 0.68,
+                       1.0 - style.PAD_RIGHT_MARGIN - 0.03, 0.80, 0.028)
     leg.AddEntry(h, "MC (weighted)", "pe")
     leg.AddEntry(g, "RooKeysPdf (MirrorLeft)", "l")
     leg.Draw()
 
-    latex = ROOT.TLatex()
-    latex.SetNDC()
-    latex.SetTextFont(42)
-    latex.SetTextSize(style.ANN_TEXT_SIZE)
-    dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
     med = float(np.median(r_values))
-    for i, line in enumerate(style.header_lines(label) +
-                             [f"median = {med:.5f}"]):
-        latex.DrawLatex(style.PAD_LEFT_MARGIN + 0.05, 0.85 - i * dy, line)
-
-    os.makedirs(os.path.dirname(outbase), exist_ok=True)
-    c.SaveAs(f"{outbase}_resolution.png")
-    if save_pdf:
-        c.SaveAs(f"{outbase}_resolution.pdf")
+    latex = style.text_lines(style.header_lines(label)
+                             + [f"median = {med:.5f}"],
+                             style.PAD_LEFT_MARGIN + 0.05, 0.85)
+    style.save(c, f"{outbase}_resolution", save_pdf)
 
     # how well does the kernel actually describe the points?
     dev = []
@@ -949,9 +735,8 @@ def main():
     pdf, bundle = make_cond_pdf(x, r, tag, offset=args.offset)
     nom, nuis = bundle["nom"], bundle["nuis"]
 
-    # The nuisances multiply exactly what mu and kappa already scale, so
-    # they are pinned for the MC fit and released afterwards -- same
-    # reasoning as sigFit.
+    # the nuisances are degenerate with mu and kappa: pinned for the MC fit,
+    # released afterwards
     for v in nuis.values():
         v.setVal(0.0)
         v.setConstant(not args.free_nuis)
@@ -963,20 +748,16 @@ def main():
         ROOT.RooFit.Range("full"),
         # r is CONDITIONAL: P(r) cancels and never enters the likelihood
         ROOT.RooFit.ConditionalObservables(ROOT.RooArgSet(r)),
-        # correct errors for a weighted UNBINNED fit (unlike the binned
-        # case, where SumW2Error is the right choice)
+        # errors of a weighted UNBINNED fit
         ROOT.RooFit.AsymptoticError(True),
         ROOT.RooFit.PrintLevel(-1),
     ]
     jf = os.path.join(args.wsdir, f"SignalCond_{tag}_params.json")
     prev = None
     if args.resume and not args.refit and os.path.isfile(jf):
-        with open(jf) as fh:
-            prev = json.load(fh)
+        prev = config.read_json(jf)
 
-    # A cached fit is only valid for the SAME model. Restoring a
-    # no-offset fit into an --offset model would leave c0 at its start
-    # value and silently produce a shape nobody fitted.
+    # a cached fit is only valid for the same model (offset, parameters)
     if prev:
         stored_offset = prev.get("shape_model", {}).get("offset", False)
         stored_pars = set(prev.get("parameters", {}))
@@ -1022,9 +803,8 @@ def main():
     if parked:
         print(f"  !! at bound: {', '.join(parked)}")
 
-    # ---- save the fit NOW, before anything that can fail ---------------
-    # A plotting error must not cost the fit. chi2_ndf is not known yet;
-    # it is filled in after the projection and the file rewritten.
+    # ---- save the fit now, before anything that can fail ---------------
+    # (chi2_ndf and the 1D reference are filled in afterwards)
     os.makedirs(args.wsdir, exist_ok=True)
     record = {
         "provenance": {
@@ -1056,8 +836,7 @@ def main():
                         "params_at_bound": parked, "ok": ok},
         "reference_1d": None,
     }
-    with open(jf, "w") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
+    config.write_json(jf, record)
     print(f"saved the fit to {jf} (chi2 and the 1D reference follow)")
 
     # ---- resolution kernel --------------------------------------------
@@ -1090,9 +869,7 @@ def main():
                                args.year, args.pdf)
 
     if ref:
-        # sigma_eff of the conditional model: the width it predicts for the
-        # typical event. Not the same object as a fitted constant width, but
-        # the closest comparable number.
+        # the conditional width of the typical (median r) event
         kap = nom["kappa"].getVal()
         r_med = float(np.median(r_all))
         sig_eff = kap * r_med * pdefs.MH_REF
@@ -1114,7 +891,6 @@ def main():
         print("=" * 62)
         print(f"conditional width = kappa * median(r) * MH "
               f"= {kap:.4f} * {r_med:.5f} * {pdefs.MH_REF:g}")
-        # ---- the metrics that answer the actual question -------------
         mc_ = mismatch_metrics(cond_bins[1], cond_bins[2], cond_bins[3])
         m1_ = mismatch_metrics(ref["bins"][1], ref["bins"][2],
                                ref["bins"][3])
@@ -1159,7 +935,6 @@ def main():
                                f"{pdf.GetName()}_norm", norm)
     norm_var.setConstant(True)
 
-    os.makedirs(args.wsdir, exist_ok=True)
     ws = ROOT.RooWorkspace("w", "workspace")
     getattr(ws, "import")(pdf)
     getattr(ws, "import")(norm_var)
@@ -1180,8 +955,7 @@ def main():
                                "chi2_ndf": ref["chi2_ndf"],
                                "ok": ref["ok"], "n_eff": ref["n_eff"]}
                               if ref else None)
-    with open(jf, "w") as fh:
-        json.dump(record, fh, indent=2, sort_keys=True)
+    config.write_json(jf, record)
 
     print(f"\nwrote {wsfile}")
     print(f"wrote {jf}")

@@ -134,6 +134,27 @@ def core_expr(m="@0"):
 # the families
 # ---------------------------------------------------------------------------
 
+def cheb_t(m, lo, hi):
+    """The mass `m` mapped onto [-1, 1] over lo-hi, as a formula term."""
+    return f"((2*{m}-{lo + hi!r})/{hi - lo!r})"
+
+
+def cheb_terms(t):
+    """T1..T4 written out: cos(n*acos(t)) is NaN for |t| > 1."""
+    return [t, f"(2*{t}*{t}-1)", f"(4*{t}*{t}*{t}-3*{t})",
+            f"(8*{t}*{t}*{t}*{t}-8*{t}*{t}+1)"]
+
+
+def exp_cheb(x, name, tag, core, cheb, coefs):
+    """core x exp(a1 T1 + ... + an Tn), n = len(coefs), as the
+    RooGenericPdf <name>_<tag>; cheb from cheb_terms."""
+    args = RooArgList(x)
+    for v in coefs:
+        args.add(v)
+    arg = " + ".join(f"@{i}*{cheb[i - 1]}" for i in range(1, len(coefs) + 1))
+    return RooGenericPdf(f"{name}_{tag}", name, f"{core}*exp({arg})", args)
+
+
 def create_pdfs(x, tag):
     """Every dyexp / dypow candidate in the observable x.
 
@@ -143,10 +164,8 @@ def create_pdfs(x, tag):
     """
     core = core_expr("@0")
     lo, hi = x.getMin(), x.getMax()
-    t = f"((2*@0-{lo + hi!r})/{hi - lo!r})"
-    # Chebyshev polynomials written out: cos(n*acos(t)) is NaN for |t| > 1
-    cheb = [t, f"(2*{t}*{t}-1)", f"(4*{t}*{t}*{t}-3*{t})",
-            f"(8*{t}*{t}*{t}*{t}-8*{t}*{t}+1)"]
+    t = cheb_t("@0", lo, hi)
+    cheb = cheb_terms(t)
 
     params, pdfs = {}, {}
     for n in range(1, MAX_ORDER + 1):
@@ -156,12 +175,9 @@ def create_pdfs(x, tag):
                                                f"dypow_a{n - 1}",
                                                0., *COEF_RANGE)
     for n in range(1, MAX_ORDER + 1):
-        coefs = RooArgList(x)
-        for i in range(1, n + 1):
-            coefs.add(params[f"dyexp_a{i}"])
-        arg = " + ".join(f"@{i}*{cheb[i - 1]}" for i in range(1, n + 1))
-        pdfs[f"dyexp{n}"] = RooGenericPdf(f"dyexp{n}_{tag}", f"dyexp{n}",
-                                          f"{core}*exp({arg})", coefs)
+        pdfs[f"dyexp{n}"] = exp_cheb(
+            x, f"dyexp{n}", tag, core, cheb,
+            [params[f"dyexp_a{i}"] for i in range(1, n + 1)])
 
         coefs = RooArgList(x)
         for i in range(n):
