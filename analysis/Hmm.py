@@ -96,7 +96,7 @@ MVA_map = {
     #
     "isVhad":  "MVA/output/classification_model_VHcat_sept.root",
     "isZinv":  "MVA/output/classification_model_Zinvcat_sept.root",
-    "isTThad":  "MVA/output/classification_model_TTHcat_sept.root",
+    "isTThad":  "MVA/output/classification_model_TTHcat_dec.root",
 }
 
 def callMVAclassification(df):
@@ -615,6 +615,7 @@ def doCategories(df,mc,year):
              .Define("JetAll_Eta","Jet_eta[goodJetsAll]")
              .Define("HT", "ROOT::VecOps::Sum(Jet_pt[goodJetsAll])")
              .Define("Centrality","(HT>0) ? HT / Sum(sqrt(Jet_pt[goodJetsAll]*Jet_pt[goodJetsAll]*cosh(Jet_eta[goodJetsAll])*cosh(Jet_eta[goodJetsAll]))) : -1")
+             .Define("Sphericity","transverseSphericity(Jet_pt[goodJetsAll], Jet_phi[goodJetsAll])")
              .Define("dEta_j1j2","category==3 ? abs(Jet_eta[goodJetsAll][0]-Jet_eta[goodJetsAll][1]): -1 ")
              .Define("ST", "(is2Ele || is2Mu || is1Ele1Mu) ? (HT + PuppiMET_pt + Lepton_Pt + Lepton2_Pt): (HT + PuppiMET_pt + Lepton_Pt)")
              )
@@ -732,6 +733,7 @@ def doCategories(df,mc,year):
              .Define("JetAll_Eta","Jet_eta[goodJetsAll]")
              .Define("HT", "ROOT::VecOps::Sum(Jet_pt[goodJetsAll])")
              .Define("Centrality","(HT>0) ? HT / Sum(sqrt(Jet_pt[goodJetsAll]*Jet_pt[goodJetsAll]*cosh(Jet_eta[goodJetsAll])*cosh(Jet_eta[goodJetsAll]))) : -1")
+             .Define("Sphericity","transverseSphericity(Jet_pt[goodJetsAll], Jet_phi[goodJetsAll])")
              #
              .Define("mindR_H_AnyJet","MinDeltaRToJets((Muon1Vec+Muon2Vec),Jet_pt[goodJetsAll],Jet_eta[goodJetsAll],Jet_phi[goodJetsAll])")
              .Define("bJet_pt",  "Jet_pt[BJETS]")

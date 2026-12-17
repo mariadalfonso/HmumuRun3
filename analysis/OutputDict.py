@@ -244,10 +244,8 @@ def DefineBranchList(mode,mc,doSynch):
         ],
         "isTThad": [
             "category",
-            "Muon1_sip3d",
-            "Muon2_sip3d",
-            "WTopJetMass",
-            "WTopJetDiscr",
+#            "Muon1_sip3d",
+#            "Muon2_sip3d",
             ## resolved W+top training variables
             "TopMassReco", # crude version
             "TopPairChi2",
@@ -261,7 +259,6 @@ def DefineBranchList(mode,mc,doSynch):
             "resolvedWjj_btag1",
             "resolvedWjj_mass",
             "resolvedWjj_pt",
-            "hasResolvedTop",
             "resolvedTop_mass",
             "resolvedTop_chi2",
             "resolvedTop_bPt",
@@ -271,7 +268,6 @@ def DefineBranchList(mode,mc,doSynch):
             "resolvedTop_dEtaWb",
             "resolvedTop_dPhiWb",
             "resolvedTop_pt",
-            "discrTopThad",
             ## unified top variables (boosted or resolved)
             "goodTopjj_mass",
             "goodTopjj_discr",
@@ -283,17 +279,14 @@ def DefineBranchList(mode,mc,doSynch):
             "RPt",
             ## extra jet/b-jet variables
             "Centrality",
+            "Sfericity",
             "MetBisectorProj",
-            "dPhiMETH",
             "dEta_j1j2",
-            "mindR_H_BJet",
             "nBMJets",
             "Jet1_Pt",
-            "Jet1_Eta",
-            "JetAll_Eta",
+#            "Jet1_Eta",
             "HT",
             "mindR_H_AnyJet",
-            "LeadBMJetPt",
             "dR_H_LeadB",
             "mbb",
         ],

@@ -42,12 +42,12 @@ category="VBFcat"
 #category="TTHcat"
 #category="Zinvcat"
 mytree = ROOT.TChain('events')
+
 for year in years:
     mytree = loadTree(mytree, myDir, category, year )
 
 doMultiClass=False
 if category=="Zinvcat": doMultiClass=False
-if category=="TTHcat": doMultiClass=False
 if category=="VHcat": doMultiClass=False
 
 if category in ["Zinvcat","TTLcat"]:
@@ -88,6 +88,11 @@ class_map = {
         1: ["12","13","14"],
         2: tt2l+ ["221", "222", "224","225","226"] + ["107","105","106"] + ["242","243","244","245"],
         3: ["223"] + ["230","231","232","233","234","235","236"] + ["227","228","229"],
+    },
+    "TTHcat": {
+        0: ["15"],                                     # ttH signal
+        1: [f"{i}" for i in range(140, 150)],          # tt2l
+        2: ["100","103","104","109"],                  # DY
     }
 }
 
@@ -95,14 +100,22 @@ labels_map = {
     "ggHcat": ["ggH", "qqH", "DY-allJets"],
     "VBFcat": ["qqH", "ggH", "DY-QCD", "DY-EWK"],
     "VLcat": ["WH", "ZH", "2l3l", "4l"],
-    "TTLcat": ["ttH","VH","tt2l+ttW","ttZ"]
+    "TTLcat": ["ttH","VH","tt2l+ttW","ttZ"],
+    "TTHcat": ["ttH","tt2l","DY"]
 }
 
 if doMultiClass:
 
     sizeClasses = len(labels_map[category])
-    signal_classes = [0, 1]
-    background_classes = list(range(2, sizeClasses))
+    signal_classes_map = {
+        "ggHcat": [0, 1],
+        "VBFcat": [0, 1],
+        "VLcat": [0, 1],
+        "TTLcat": [0, 1],
+        "TTHcat": [0],
+    }
+    signal_classes = signal_classes_map.get(category, [0, 1])
+    background_classes = [i for i in range(sizeClasses) if i not in signal_classes]
 
 else:
 
@@ -138,7 +151,7 @@ dir_map = {
     "VHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VH/{extraFolder}",
     "VLcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VL/{extraFolder}",
     "Zinvcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/Zinv/{extraFolder}",
-    "TTHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/TTH/{extraFolder}",
+    "TTHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA_NOV/TTH/{extraFolder}",
     "TTLcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/TTL/{extraFolder}"
 }
 
@@ -149,7 +162,11 @@ variables_map = {
     "VLcat": ["HiggsCandCorrPt", "category","Muon1_norm_pt","Muon2_norm_pt","Lepton_Pt","Lepton2_Pt","RPt","PuppiMET_pt","dPhiVH","dEtaVH","VMass"],#    ,"dPhiWH","dEtaWH","dPhiZH","dEtaZH","ZMassPull","WMassPull"
     "TTLcat": ["HiggsCandCorrPt", "category","Muon1_norm_pt","Muon2_norm_pt"]+["Lepton_Pt","Lepton2_Pt","PuppiMET_pt","dEtaLepH","mt","dPhiMETH","MetBisectorProj"] + ["HT","dEta_j1j2","mbb","Centrality"] + ["Jet1_Pt","Lepton_Eta","Lepton2_Eta"],
     "VHcat": ["HiggsCandCorrPt", "goodWjj_discr", "goodWjj_mass", "dEtaWjjH","dPhiWjjH","Muon1_norm_pt","Muon2_norm_pt","RPt"],
-    "TTHcat": ["HiggsCandCorrPt", "HT", "nGoodJetsAll","category","Centrality","Jet1_Eta"] + ["PuppiMET_pt", "MetBisectorProj", "dPhiMETH"] + [ "WTopJetDiscr","TopMassReco","TopPairChi2","dEta_j1j2","mindR_H_BJet"], #, "DeepMETResolutionTune_pt"
+    "TTHcat": ["HiggsCandCorrPt", "HT", "nGoodJetsAll", "category", "Centrality", "Sphericity"]
+             + ["PuppiMET_pt", "MetBisectorProj"]
+             + ["goodTopjj_discr", "goodTopjj_mass", "TopPairChi2"]
+             + ["dEta_j1j2", "mindR_H_AnyJet", "dR_H_LeadB"]
+             + ["nBMJets", "mbb"],
 }
 
 # here the variable that can help with the resolution
@@ -160,7 +177,7 @@ variables_resolution = {
     "VLcat": ["HiggsCandCorrRapidity","cosThetaCS","phiStarCS"],
     "Zinvcat": [ "HiggsCandCorrRapidity","cosThetaCS","phiStarCS"],
     "TTLcat": ["HiggsCandCorrRapidity","phiStarCS"],
-    "TTHcat": ["HiggsCandCorrRapidity","cosThetaCS","phiStarCS","WTopJetMass","Jet1_Pt"],
+    "TTHcat": ["HiggsCandCorrRapidity","cosThetaCS","phiStarCS","Jet1_Pt","Muon1_eta","Muon2_eta"],
 }
 
 # here the no discrimination and very weak
@@ -169,7 +186,11 @@ variables_notUseful_map = {
     "VBFcat": ["HiggsCandCorrRapidity", "cosThetaCS","phiStarCS","Muon1_eta","Muon2_eta"],
     "Zinvcat": [ "HiggsCandCorrRapidity","cosThetaCS","phiStarCS","Muon1_eta","Muon2_eta"],
     "TTLcat": ["HiggsCandCorrRapidity", "cosThetaCS", "phiStarCS","Muon1_eta","Muon2_eta","ST","Lepton_MVAid","Lepton2_MVAid","Lepton_sip3d","Lepton2_sip3d","Jet1_Pt","Lepton_Eta","Lepton2_Eta","mindR_H_BJet","dR_H_LeadB","Lepton_charge","Lepton2_charge"],
-    "TTHcat": ["HiggsCandCorrRapidity", "cosThetaCS", "phiStarCS", "Muon1_eta","Muon2_eta","Jet1_Pt","Muon1_sip3d","Muon2_sip3d","WTopJetMass","Muon1_norm_pt","Muon2_norm_pt"]+["mindR_H_AnyJet","mbb","nBMJets","LeadBJetPt","dR_H_LeadB"],
+    "TTHcat": ["HiggsCandCorrRapidity", "cosThetaCS", "phiStarCS", "Muon1_eta","Muon2_eta","Muon1_sip3d","Muon2_sip3d","Muon1_norm_pt","Muon2_norm_pt"]
+             +["WTopJetMass","WTopJetDiscr","TopMassReco"]
+             +["Jet1_Pt","Jet1_Eta","resolvedTop_chi2","mindR_H_BJet"]
+             +["dPhiTopjjH","dEtaTopjjH","RPt","dPhiMETH","goodTopjj_pt"]
+             +["resolvedTop_bPt","resolvedTop_pt","discrTopThad","LeadBMJetPt","JetAll_Eta"],
     "VLcat": ["Muon1_eta","Muon2_eta","Lepton_sip3d","Lepton2_sip3d","Lepton_MVAid","Lepton2_MVAid"],
     "VHcat": ["Muon1_eta","Muon2_eta","goodWjj_pt","goodWjj_eta","Muon2_pt"],
 }
@@ -201,7 +222,7 @@ def load_process_class(class_id, variables, drawPlot=False):
         conditionSig="Muon1_genPartFlav==1 and Muon2_genPartFlav==1 and Lepton_genPartFlav==1"  # this does nothing
 
     # IMPORTANT: multiclass classID 0-1-signal and 2-3-BKG
-    if doMultiClass and ( category == "VBFcat" or  category == "ggHcat"):
+    if doMultiClass and category in ["VBFcat", "ggHcat", "TTHcat"]:
         ids = class_map[category][class_id]
         filt = " || ".join([f"mc == {x}" for x in ids])
 
