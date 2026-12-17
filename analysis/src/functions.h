@@ -1437,4 +1437,16 @@ float topPairChi2(const Vec_f& pt,
 
 }
 
+float transverseSphericity(const Vec_f& pt, const Vec_f& phi) {
+    float sum_pt2 = ROOT::VecOps::Sum(pt * pt);
+    if (sum_pt2 <= 0) return -1.f;
+    Vec_f px = pt * cos(phi);
+    Vec_f py = pt * sin(phi);
+    float Mxx = ROOT::VecOps::Sum(px * px) / sum_pt2;
+    float Myy = ROOT::VecOps::Sum(py * py) / sum_pt2;
+    float Mxy = ROOT::VecOps::Sum(px * py) / sum_pt2;
+    float det = Mxx * Myy - Mxy * Mxy;
+    return 1.f - std::sqrt(std::fmax(1.f - 4.f * det, 0.f));
+}
+
 #endif
