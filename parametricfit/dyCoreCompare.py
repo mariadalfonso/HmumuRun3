@@ -7,7 +7,8 @@ FEWZ spline the fit uses now (fitlib/backgroundModel/fewz.py).
     fewz_new   FEWZ (new)        fitlib/fewz_smooth.csv
     dyturbo    DYTurbo           fitlib/dyturbo_smooth.csv
 
---csv-dir reads the two CSVs from elsewhere. The CSVs (columns mass, sigma, 0.01 GeV apart) become
+--csv-dir reads the two CSVs from elsewhere. The CSVs (columns mass, sigma,
+0.01 GeV apart) become
 TSpline3s with knots every KNOT_STEP GeV, like the current file; that
 reproduces the CSV to < 1e-5 in the fit window. The curves and fits use
 only the SHAPE, each normalised over the window; DYcore_shapes.png also
@@ -66,7 +67,6 @@ PREDICTIONS = {
 }
 REFERENCE = "fewz_cur"
 
-SUBSTEPS = 20                  # midpoint rule per plot bin
 SHAPE_STEP = 0.05              # GeV, for the drawn curves
 RATIO_RANGE = (0.82, 1.12)
 PRINT_MASSES = (110, 115, 120, 125, 130, 135, 140, 145, 150)
@@ -78,6 +78,10 @@ def colour(key):
 
 def label(key):
     return PREDICTIONS[key][0]
+
+
+def line_style(key):
+    return 2 if key == REFERENCE else 1
 
 
 # --------------------------------------------------------------- the shapes
@@ -127,34 +131,6 @@ def shape_stats(sp):
     k = -np.polyfit(np.log(grid), np.log(y), 1)[0]
     slope = -100 * np.polyfit(grid, np.log(y), 1)[0]
     return step * y.sum(), k, slope
-
-
-def shape_hist(sp, name, nbins, total):
-    """sp integrated in the plot bins, normalised to `total`."""
-    h = ROOT.TH1D(name, "", nbins, config.XLOW, config.XHIGH)
-    h.SetDirectory(0)
-    for i in range(1, nbins + 1):
-        lo, w = h.GetBinLowEdge(i), h.GetBinWidth(i)
-        step = w / SUBSTEPS
-        h.SetBinContent(i, step * sum(sp.Eval(lo + (j + 0.5) * step)
-                                      for j in range(SUBSTEPS)))
-    h.Scale(total / h.Integral())
-    return h
-
-
-def annotate(lines, size=style.ANN_TEXT_SIZE):
-    return style.text_lines(lines, style.PAD_LEFT_MARGIN + 0.05, 0.85, size)
-
-
-def ratio_guides(lo, hi, values=(1.0,)):
-    out = []
-    for v in values:
-        ln = ROOT.TLine(lo, v, hi, v)
-        ln.SetLineStyle(2)
-        ln.SetLineColor(ROOT.kGray + 2)
-        ln.Draw()
-        out.append(ln)
-    return out
 
 
 def plot_shapes(splines, outbase, pdf_too):
@@ -209,9 +185,10 @@ def plot_shapes(splines, outbase, pdf_too):
     mg.GetYaxis().SetTitleOffset(1.45)
     leg.Draw()
     style.cms_label(pad1, None, warn=False)       # theory only: no lumi
-    lat = annotate(["Drell-Yan m_{#mu#mu} shape",
-                    f"normalised in {config.XLOW:g}-{config.XHIGH:g} GeV",
-                    f"ratio to {label(REFERENCE)}"])
+    style.text_lines(["Drell-Yan m_{#mu#mu} shape",
+                      f"normalised in {config.XLOW:g}-{config.XHIGH:g} GeV",
+                      f"ratio to {label(REFERENCE)}"],
+                     style.PAD_LEFT_MARGIN + 0.05, 0.85)
 
     pad2.cd()
     mg2 = ROOT.TMultiGraph()
@@ -225,15 +202,11 @@ def plot_shapes(splines, outbase, pdf_too):
     mg2.SetTitle(";m_{#mu#mu} [GeV];Ratio")
     mg2.Draw("A")
     mg2.GetXaxis().SetLimits(config.XLOW, config.XHIGH)
-    mg2.SetMinimum(RATIO_RANGE[0])
-    mg2.SetMaximum(RATIO_RANGE[1])
-    mg2.GetYaxis().SetNdivisions(505)
-    style._style_ratio_axis(mg2.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
-    style._style_ratio_axis(mg2.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    guides = ratio_guides(config.XLOW, config.XHIGH, (0.9, 1.1))
+    mcCoreFit.lower_axes(mg2, "Ratio", *RATIO_RANGE)
+    guides = mcCoreFit.h_lines((0.9, 1.1))
 
     style.save(c, outbase, pdf_too)
-    del keep, guides, lat
+    del keep, guides
 
 
 # ------------------------------------------------------------ against the MC
@@ -264,207 +237,44 @@ def make_pdfs(x, key, sp, order, tag):
     return raw, fitted, pars
 
 
-def fit_to_mc(pdf, pars, data, tries, rng):
-    """Fit, retrying from random starts until status 0 (mcCoreFit.fit_core's
-    loop, for a given pdf and without its cov_qual / edm)."""
-    opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Save(True),
-            ROOT.RooFit.SumW2Error(True), ROOT.RooFit.PrintLevel(-1),
-            ROOT.RooFit.PrintEvalErrors(-1)]
-    best = None
-    for itry in range(tries):
-        for v in pars:
-            if itry == 0:
-                v.setVal(BERN_INIT)
-            else:
-                lo, hi = BERN_RANGE
-                v.setVal(min(max(BERN_INIT + mcCoreFit.RANDOM_SPREAD
-                                 * (hi - lo) * rng.uniform(-1, 1), lo), hi))
-        strat = ROOT.RooFit.Strategy(1 if itry == 0 else 2)
-        pdf.fitTo(data, strat, *opts)
-        res = pdf.fitTo(data, strat, *opts)
-        cand = {"status": res.status(), "nll": res.minNll(), "try": itry,
-                "params": {v.GetTitle(): {"value": v.getVal(),
-                                          "error": v.getError()}
-                           for v in pars}}
-        if best is None or mcCoreFit.rank(cand) > mcCoreFit.rank(best):
-            best = cand
-        if cand["status"] == 0:
-            break
-    for v in pars:
-        v.setVal(best["params"][v.GetTitle()]["value"])
-    return best
-
-
-def gof_text(name, g, status=0):
-    if status > 1:
-        return f"{name}: fit failed"
-    if g["ndf"] <= 0:
-        return f"{name}: low MC stats"
-    p = "p < 0.001" if g["pvalue"] < 1e-3 else f"p = {g['pvalue']:.3f}"
-    return f"{name}: #chi^{{2}}/ndf = {g['chi2_ndf']:.2f}, {p}"
-
-
-def frame_axes(fr):
-    fr.SetTitle(f";;Weighted events / "
-                f"{1 / mcCoreFit.PLOT_BINS_PER_GEV:g} GeV")
-    style._style_ratio_axis(fr.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    fr.GetYaxis().SetTitleOffset(1.45)
-    ROOT.TGaxis.SetMaxDigits(3)
-    ROOT.TGaxis.SetExponentOffset(-0.10, 0.01, "y")
-    fr.GetXaxis().SetLabelSize(0)
-    fr.GetXaxis().SetTitleSize(0)
-    fr.SetMinimum(0.0)
-    fr.SetMaximum(1.35 * fr.GetMaximum())
-
-
-def mc_legend(nrows):
-    top = 0.88
-    return style.legend(1 - style.PAD_RIGHT_MARGIN - 0.52,
-                        top - 0.055 * nrows,
-                        1 - style.PAD_RIGHT_MARGIN - 0.03, top, 0.027)
-
-
-def plot_raw(x, h, splines, raw_gof, cat_label, what, year, outbase,
-             pdf_too):
+def plot_raw(x, h, splines, raw_gof, lines, year, outbase, pdf_too):
     """MC with each shape normalised to it (not fitted); shape / MC below,
     with the MC stat. uncertainty as a band around 1."""
-    nplot = int((config.XHIGH - config.XLOW) * mcCoreFit.PLOT_BINS_PER_GEV)
-    tagname = os.path.basename(outbase)
-    c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{tagname}")
-    fr = x.frame(ROOT.RooFit.Bins(nplot))
-    mc_fill, mc_band = mcCoreFit.mc_hists(h.Clone(), nplot, tagname)
-    fr.addTH1(mc_fill, "hist")
-    fr.addTH1(mc_band, "E2")
-    leg = mc_legend(2 + len(splines))
-    leg.AddEntry(mc_fill, "MC", "f")
-    leg.AddEntry(mc_band, "MC stat. unc.", "f")
-    total = mc_fill.Integral()
+    name = os.path.basename(outbase)
+    c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{name}")
+    fr, leg, mc, band = mcCoreFit.mc_frame(x, h, name, 2 + len(splines))
     ratios = []
     for k, sp in splines.items():
-        hs = shape_hist(sp, f"{k}_{tagname}", nplot, total)
-        hs.SetLineColor(colour(k))
-        hs.SetLineWidth(2)
-        hs.SetLineStyle(2 if k == REFERENCE else 1)
+        hs = mcCoreFit.shape_hist(sp.Eval, f"{k}_{name}", mc.GetNbinsX(),
+                                  mc.Integral(), colour(k), line_style(k))
         fr.addTH1(hs, "hist")
-        leg.AddEntry(hs, gof_text(label(k), raw_gof[k]), "l")
-        r = hs.Clone(f"ratio_{k}_{tagname}")
+        leg.AddEntry(hs, mcCoreFit.gof_text(label(k), raw_gof[k]), "l")
+        r = hs.Clone(f"ratio_{k}_{name}")
         r.SetDirectory(0)
-        r.Divide(mc_fill.Clone())
+        r.Divide(mc)
         for i in range(1, r.GetNbinsX() + 1):
             r.SetBinError(i, 0)
         ratios.append(r)
-
-    pad1.cd()
-    frame_axes(fr)
-    fr.Draw()
-    leg.Draw()
-    style.cms_label(pad1, year, full_year=True)
-    lat = annotate(["H #rightarrow #mu#mu", cat_label, what,
-                    "not fitted"])
+    mcCoreFit.draw_mc_frame(pad1, fr, leg, lines + ["not fitted"], year)
 
     pad2.cd()
-    band = mc_fill.Clone(f"relband_{tagname}")
-    band.SetDirectory(0)
-    for i in range(1, band.GetNbinsX() + 1):
-        v = mc_fill.GetBinContent(i)
-        band.SetBinContent(i, 1.0)
-        band.SetBinError(i, mc_fill.GetBinError(i) / v if v > 0 else 0)
-    band.SetFillColor(ROOT.kGray + 2)
-    band.SetFillStyle(mcCoreFit.MC_BAND_STYLE)
-    band.SetLineWidth(0)
-    band.SetMarkerSize(0)
-    band.SetTitle(";m_{#mu#mu} [GeV];Shape / MC")
-    band.SetMinimum(RATIO_RANGE[0])
-    band.SetMaximum(RATIO_RANGE[1])
-    band.GetYaxis().SetNdivisions(505)
-    style._style_ratio_axis(band.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
-    style._style_ratio_axis(band.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    band.Draw("E2")
-    guides = ratio_guides(config.XLOW, config.XHIGH)
+    rel = band.Clone(f"relband_{name}")
+    rel.SetDirectory(0)
+    for i in range(1, rel.GetNbinsX() + 1):
+        v = mc.GetBinContent(i)
+        rel.SetBinContent(i, 1.0)
+        rel.SetBinError(i, mc.GetBinError(i) / v if v > 0 else 0)
+    mcCoreFit.lower_axes(rel, "Shape / MC", *RATIO_RANGE)
+    rel.Draw("E2")
+    guides = mcCoreFit.h_lines((1.0,))
     for r in ratios:
         r.Draw("hist same")
     style.save(c, outbase, pdf_too)
-    del lat, guides
-
-
-def plot_fitted(x, data, h, fits, order, cat_label, what, year, outbase,
-                pdf_too):
-    """Each shape x Bern_order fitted to the MC, pulls below (mc_core)."""
-    nplot = int((config.XHIGH - config.XLOW) * mcCoreFit.PLOT_BINS_PER_GEV)
-    tagname = os.path.basename(outbase)
-    c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{tagname}")
-    fr = x.frame(ROOT.RooFit.Bins(nplot))
-    mc_fill, mc_band = mcCoreFit.mc_hists(h.Clone(), nplot, tagname)
-    fr.addTH1(mc_fill, "hist")
-    fr.addTH1(mc_band, "E2")
-    data.plotOn(fr, ROOT.RooFit.Name("mc"),
-                ROOT.RooFit.DataError(ROOT.RooAbsData.SumW2),
-                ROOT.RooFit.Binning(nplot), ROOT.RooFit.Invisible())
-    leg = mc_legend(2 + len(fits))
-    leg.AddEntry(mc_fill, "MC", "f")
-    leg.AddEntry(mc_band, "MC stat. unc.", "f")
-    pulls = []
-    for k, f in fits.items():
-        col = colour(k)
-        f["pdf"].plotOn(fr, ROOT.RooFit.Name(k),
-                        ROOT.RooFit.LineColor(col),
-                        ROOT.RooFit.LineWidth(2),
-                        ROOT.RooFit.LineStyle(2 if k == REFERENCE else 1))
-        leg.AddEntry(fr.findObject(k),
-                     gof_text(f"{label(k)} #times Bern{order}", f["gof"],
-                              f["status"]), "l")
-        ph = fr.pullHist("mc", k)
-        ph.SetLineColor(col)
-        ph.SetMarkerColor(col)
-        ph.SetMarkerSize(0.6)
-        pulls.append(ph)
-
-    pad1.cd()
-    frame_axes(fr)
-    fr.Draw()
-    leg.Draw()
-    style.cms_label(pad1, year, full_year=True)
-    lat = annotate(["H #rightarrow #mu#mu", cat_label, what,
-                    "shape fit only"])
-
-    pad2.cd()
-    fr2 = x.frame()
-    for ph in pulls:
-        fr2.addPlotable(ph, "P")
-    fr2.SetMinimum(-5)
-    fr2.SetMaximum(5)
-    fr2.SetTitle(";m_{#mu#mu} [GeV];Pull")
-    fr2.GetYaxis().SetNdivisions(505)
-    style._style_ratio_axis(fr2.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
-    style._style_ratio_axis(fr2.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    fr2.Draw()
-    guides = ratio_guides(config.XLOW, config.XHIGH, (0.0,))
-    style.save(c, outbase, pdf_too)
-    del lat, guides
-
-
-def load_mc(args, binMVA):
-    """The DY (or total background) MC histogram, as mcCoreFit.py."""
-    from fitlib.prepareFits import getHistoBkgMC
-    nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
-    return getHistoBkgMC(nbins, config.XLOW, config.XHIGH, args.category,
-                         args.year, binMVA or "incl", dy_only=args.dy_only)
+    del guides
 
 
 def run_bin(args, binMVA, splines, rng):
-    tag = f"{args.category}_{binMVA}_{args.year}"
-    what = "DY MC" if args.dy_only else "background MC"
-    cat_label = f"{args.category} {binMVA or 'incl'}"
-    print(f"\n===== {tag}: {what} =====")
-    h, _ = load_mc(args, binMVA)
-    if h is None or h.Integral() <= 0:
-        raise SystemExit(f"{tag}: no MC in the window")
-    x = ROOT.RooRealVar(f"mh{args.category}", "m_{#mu#mu}",
-                        config.XLOW, config.XHIGH)
-    data = ROOT.RooDataHist(f"mc_{tag}", what, ROOT.RooArgList(x), h)
-    print(f"sum of weights {h.Integral():.1f}, "
-          f"effective entries {h.GetEffectiveEntries():.0f}")
-
+    tag, what, x, h, data, _ = mcCoreFit.load_mc(args, binMVA)
     raw_gof, fits, keep = {}, {}, []
     print(f"{'shape':<16}{'raw chi2/ndf':>13}{'p':>9}"
           f"{f'xBern{args.order} chi2/ndf':>20}{'p':>9}{'status':>8}"
@@ -473,20 +283,27 @@ def run_bin(args, binMVA, splines, rng):
         raw, fitted, pars = make_pdfs(x, k, sp, args.order, tag)
         keep += [raw, fitted, pars]
         raw_gof[k] = mcCoreFit.gof_vs_mc(x, h, raw, 0)
-        f = fit_to_mc(fitted, pars, data, args.tries, rng)
+        f = mcCoreFit.fit_to_mc(fitted, pars, [BERN_INIT] * len(pars),
+                                [BERN_RANGE] * len(pars), data, args.tries,
+                                rng)
         f["gof"] = mcCoreFit.gof_vs_mc(x, h, fitted, len(pars))
-        f["pdf"] = fitted
         fits[k] = f
         cs = " ".join(f"{p['value']:+.3f}" for p in f["params"].values())
         print(f"{label(k):<16}{raw_gof[k]['chi2_ndf']:>13.3f}"
               f"{raw_gof[k]['pvalue']:>9.3f}{f['gof']['chi2_ndf']:>20.3f}"
               f"{f['gof']['pvalue']:>9.3f}{f['status']:>8}   {cs}")
 
-    plot_raw(x, h, splines, raw_gof, cat_label, what, args.year,
+    lines = [f"{args.category} {binMVA or 'incl'}", what]
+    plot_raw(x, h, splines, raw_gof, lines, args.year,
              os.path.join(args.plotdir, f"DYcore_raw_{tag}"), args.pdf)
-    plot_fitted(x, data, h, fits, args.order, cat_label, what, args.year,
-                os.path.join(args.plotdir,
-                             f"DYcore_bern{args.order}_{tag}"), args.pdf)
+    name = f"DYcore_bern{args.order}_{tag}"
+    mcCoreFit.plot_fits(
+        x, data, h, name,
+        [(k, f["pdf"], colour(k), line_style(k),
+          mcCoreFit.gof_text(f"{label(k)} #times Bern{args.order}",
+                             f["gof"], f["status"]))
+         for k, f in fits.items()],
+        lines, args.year, os.path.join(args.plotdir, name), args.pdf)
 
     rec = {
         "provenance": {
@@ -503,7 +320,8 @@ def run_bin(args, binMVA, splines, rng):
                "effective_entries": h.GetEffectiveEntries()},
         "raw": raw_gof,
         f"bern{args.order}": {k: {kk: v for kk, v in f.items()
-                                  if kk != "pdf"}
+                                  if kk in
+                                  ("status", "nll", "try", "params", "gof")}
                               for k, f in fits.items()},
     }
     jf = os.path.join(args.plotdir, f"DYcore_{tag}.json")

@@ -151,7 +151,7 @@ def create_pdfs(x, tag):
     params = {}
     bern = [add_var(params, tag, f"fewzbern_c{k}", BERN_INIT, BERN_RANGE,
                     BERN_STEP) for k in range(1, MAX_ORDER + 1)]
-    pdfs = bern_products(x, tag, "fewzbern", core, [x], bern, window_u(x))
+    pdfs = bern_products(tag, "fewzbern", core, [x], bern, window_u(x))
     for pdf in pdfs.values():
         precise_integration(pdf)
     return pdfs, params

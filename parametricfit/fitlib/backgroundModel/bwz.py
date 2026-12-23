@@ -127,7 +127,7 @@ def add_var(params, tag, key, init, rng, step):
     return v
 
 
-def bern_products(x, tag, name, shape, base, bern, u):
+def bern_products(tag, name, shape, base, bern, u):
     """{<name>n: shape x Bern_n} for n = 1..len(bern), as RooGenericPdfs
     <name>n_<tag>. base: the formula's leading arguments (x first, as @0,
     then any of `shape`'s parameters); bern: c1, c2, ... after them."""
@@ -158,7 +158,7 @@ def create_pdfs(x, tag):
             for k in range(1, MAX_ORDER + 1)]
     pdfs["bwz"] = RooGenericPdf(f"bwz_{tag}", "bwz", _bw("@0", "@1*@0"),
                                 RooArgList(x, a))
-    pdfs.update(bern_products(x, tag, "bwzbern", _bw("@0", "@1*@0"),
+    pdfs.update(bern_products(tag, "bwzbern", _bw("@0", "@1*@0"),
                               [x, a], bern, window_u(x)))
 
     # ---- BWZGamma (5.2) ------------------------------------------------

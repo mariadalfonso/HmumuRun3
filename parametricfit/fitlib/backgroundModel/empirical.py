@@ -154,6 +154,6 @@ def create_pdfs(x, tag):
     bern = [var(f"landbern_c{k}", BERN_INIT, BERN_RANGE, BERN_STEP)
             for k in range(1, MAX_ORDER + 1)]
     landau = f"TMath::Landau(@0,{MZ!r},{S_FIXED!r})"
-    pdfs.update(bern_products(x, tag, "landbern", landau, [x], bern,
+    pdfs.update(bern_products(tag, "landbern", landau, [x], bern,
                               window_u(x)))
     return pdfs, params

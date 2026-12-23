@@ -290,16 +290,15 @@ def band_graph(xs, los, his, col):
     return g
 
 
-def median_graph(xs, mids, col, marker=None):
-    """Median curve; the marker style defaults to the data style."""
-    marker = style.DATA_MARKER_STYLE if marker is None else marker
+def median_graph(xs, mids, col):
+    """Median curve"""
     g = ROOT.TGraph(len(xs))
     for i, (xx, mm) in enumerate(zip(xs, mids)):
         g.SetPoint(i, xx, mm)
     g.SetLineColor(col)
     g.SetLineWidth(3)
     g.SetMarkerColor(col)
-    g.SetMarkerStyle(marker)
+    g.SetMarkerStyle(style.DATA_MARKER_STYLE)
     g.SetMarkerSize(style.DATA_MARKER_SIZE)
     return g
 
@@ -359,121 +358,123 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
             f"{esfx}{sfx}_{year}", save_pdf)
 
 
-def plot_profile(entries, plotdir, year, label, ytit, save_pdf,
-                 suffix=""):
-    """Median versus mass, all samples on one set of axes."""
-    live = [e for e in entries if e["prof"][0]]
-    if not live:
-        return
+def find(entries, **want):
+    """The first entry with these fields, or None."""
+    return next((e for e in entries
+                 if all((e.get(k) or "") == v for k, v in want.items())), None)
 
-    allv = [v for e in live for v in e["prof"][1] + e["prof"][3]]
-    lo, hi = min(allv), max(allv)
+
+def plot_medians(name, curves, ytit, text, year, outbase, save_pdf, x2=0.44,
+                 band_range=False):
+    """Medians versus mass. curves: [(entry, colour, line style, band?,
+    legend text)]; text: the two lines at the bottom right."""
+    vals = [v for e, *_ in curves for q in ((1, 3) if band_range else (2,))
+            for v in e["prof"][q]]
+    lo, hi = min(vals), max(vals)
     span = (hi - lo) or 0.1 * abs(hi) or 1.0
-
-    frame = ROOT.TH1F(f"prof_frame{suffix}", f";m_{{#mu#mu}} (GeV);{ytit}",
+    frame = ROOT.TH1F(f"frame_{name}", f";m_{{#mu#mu}} (GeV);{ytit}",
                       1, XLOW, XHIGH)
     frame.SetDirectory(0)
     frame.SetStats(0)
     frame.SetMinimum(lo - 0.15 * span)
-    frame.SetMaximum(hi + 0.35 * span)
+    frame.SetMaximum(hi + 0.40 * span)
     style_axes(frame)
 
-    c = style.canvas(f"cprof{suffix}", ticks=True)
+    c = style.canvas(f"c_{name}", ticks=True)
     frame.Draw()
-
-    keep = [frame]
-    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
-                       1 - style.PAD_TOP_MARGIN - 0.04 - 0.05 * len(live),
-                       style.PAD_LEFT_MARGIN + 0.40,
-                       1 - style.PAD_TOP_MARGIN - 0.04, 0.028)
-
-    for i, e in enumerate(live):
-        xs, los, mids, his, _ = e["prof"]
-        col = style.color(i)
-        band = band_graph(xs, los, his, col)
-        band.Draw("F SAME")
-        med = median_graph(xs, mids, col)
-        med.Draw("L SAME")
-        keep += [band, med]
-        leg.AddEntry(med, f"{e['sig']}  (median "
-                          f"{mids[len(mids) // 2]:.4g})", "l")
-
-    leg.Draw()
-    keep.append(leg)
-
-    tex = style.latex(0.026)
-    tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.40,
-                  style.PAD_BOTTOM_MARGIN + 0.05,
-                  "line: median   band: 16-84%")
-    tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.40,
-                  style.PAD_BOTTOM_MARGIN + 0.02, label)
-    keep.append(tex)
-
-    keep.append(cms_label(c, year))
-    style.save(c, f"{plotdir}/profile{suffix}_{year}", save_pdf)
-
-
-def plot_1d(entries, plotdir, year, label, xtit, save_pdf,
-            suffix=""):
-    """Distribution integrated over the mass window, all samples overlaid."""
-    live = [e for e in entries if e["h1"].Integral() > 0]
-    if not live:
-        return
-
-    c = style.canvas(f"c1d{suffix}", ticks=True)
+    top = 1 - style.PAD_TOP_MARGIN - 0.04
+    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04, top - 0.048 * len(curves),
+                       style.PAD_LEFT_MARGIN + x2, top, 0.027)
     keep = []
-    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.40,
-                       1 - style.PAD_TOP_MARGIN - 0.06 - 0.05 * len(live),
-                       1 - style.PAD_RIGHT_MARGIN - 0.02,
-                       1 - style.PAD_TOP_MARGIN - 0.06, 0.028)
-
-    # clone before scaling: plot_eta_dist reads the raw yields
-    ymax = 0.0
-    shown = []
-    for e in live:
-        h = e["h1"].Clone(f"dist_{e['sig']}_{e['variant']}")
-        h.SetDirectory(0)
-        if h.Integral() > 0:
-            h.Scale(1.0 / h.Integral())
-        ymax = max(ymax, h.GetMaximum())
-        shown.append((e, h))
-
-    for i, (e, h) in enumerate(shown):
-        h.SetStats(0)
-        h.SetLineColor(style.color(i))
-        h.SetLineWidth(3)
-        h.SetTitle(f";{xtit};fraction of events")
-        style_axes(h)
-        h.SetMaximum(1.35 * ymax)
-        h.Draw("HIST" if i == 0 else "HIST SAME")
-        leg.AddEntry(h, f"{e['sig']}  (median {e['median']:.4g})", "l")
-        keep.append(h)
-
-        ln = ROOT.TLine(e["median"], 0.0, e["median"], 1.05 * ymax)
-        ln.SetLineColor(style.color(i))
-        ln.SetLineStyle(ROOT.kDashed)
-        ln.SetLineWidth(2)
-        ln.Draw("SAME")
-        keep.append(ln)
-
+    for e, col, line_style, band, entry_text in curves:
+        xs, los, mids, his, _ = e["prof"]
+        if band:
+            keep.append(band_graph(xs, los, his, col))
+            keep[-1].Draw("F SAME")
+        g = median_graph(xs, mids, col)
+        g.SetLineStyle(line_style)
+        g.SetMarkerSize(0)
+        g.Draw("L SAME")
+        leg.AddEntry(g, entry_text, "l")
+        keep.append(g)
     leg.Draw()
-    keep.append(leg)
-
-    tex = style.latex(0.028)
-    tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.86, label)
-    tex.SetTextSize(0.024)
-    tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.82,
-                  "dashed: median")
-    keep.append(tex)
-
-    keep.append(cms_label(c, year))
-    style.save(c, f"{plotdir}/dist{suffix}_{year}", save_pdf)
+    style.text_lines(text, 1 - style.PAD_RIGHT_MARGIN - 0.44,
+                     style.PAD_BOTTOM_MARGIN + 0.05, 0.026, 0.03)
+    cms_label(c, year)
+    style.save(c, outbase, save_pdf)
 
 
-def check_slices(slices, lo=None, hi=None):
+def plot_dists(name, curves, xtit, lines, year, outbase, save_pdf,
+               normalise=True, medians=True):
+    """sigma_m/m distributions overlaid. curves: [(histogram, median,
+    colour, line style, legend text)]; the histograms are copied, the
+    caller's keep their raw yields."""
+    c = style.canvas(f"c_{name}", ticks=True)
+    top = 1 - style.PAD_TOP_MARGIN - 0.06
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.46,
+                       top - 0.05 * len(curves),
+                       1 - style.PAD_RIGHT_MARGIN - 0.02, top, 0.027)
+    keep = []
+    for i, (h0, *_) in enumerate(curves):
+        h = h0.Clone(f"{name}_{i}")
+        h.SetDirectory(0)
+        if normalise and h.Integral() > 0:
+            h.Scale(1.0 / h.Integral())
+        keep.append(h)
+    ymax = max(h.GetMaximum() for h in keep)
+    for i, (_, med, col, line_style, text) in enumerate(curves):
+        h = keep[i]
+        h.SetStats(0)
+        h.SetLineColor(col)
+        h.SetLineWidth(3)
+        h.SetLineStyle(line_style)
+        h.SetTitle(f";{xtit};"
+                   + ("fraction of events" if normalise else "Events"))
+        style_axes(h)
+        h.SetMaximum(1.40 * ymax)
+        h.Draw("HIST" if i == 0 else "HIST SAME")
+        leg.AddEntry(h, text, "l")
+        if medians:
+            ln = ROOT.TLine(med, 0.0, med, 1.05 * ymax)
+            ln.SetLineColor(col)
+            ln.SetLineStyle(ROOT.kDashed)
+            ln.SetLineWidth(2)
+            ln.Draw("SAME")
+            keep.append(ln)
+    leg.Draw()
+    style.text_lines(lines + ["dashed: median"] * medians,
+                     style.PAD_LEFT_MARGIN + 0.04, 0.86, 0.028, 0.042)
+    cms_label(c, year)
+    style.save(c, outbase, save_pdf)
+
+
+def plot_profile(entries, plotdir, year, label, ytit, save_pdf, suffix=""):
+    """Median versus mass, one curve per sample."""
+    live = [e for e in entries if e["prof"][0]]
+    if live:
+        plot_medians(
+            f"profile{suffix}",
+            [(e, style.color(i), 1, True, "%s  (median %.4g)" % (
+                e["sig"], e["prof"][2][len(e["prof"][2]) // 2]))
+             for i, e in enumerate(live)],
+            ytit, ["line: median   band: 16-84%", label], year,
+            f"{plotdir}/profile{suffix}_{year}", save_pdf, band_range=True)
+
+
+def plot_1d(entries, plotdir, year, label, xtit, save_pdf, suffix=""):
+    """Distribution integrated over the mass window, one curve per sample."""
+    live = [e for e in entries if e["h1"].Integral() > 0]
+    if live:
+        plot_dists(f"dist{suffix}",
+                   [(e["h1"], e["median"], style.color(i), 1,
+                     f"{e['sig']}  (median {e['median']:.4g})")
+                    for i, e in enumerate(live)],
+                   xtit, [label], year, f"{plotdir}/dist{suffix}_{year}",
+                   save_pdf)
+
+
+def check_slices(slices, lo=XLOW, hi=XHIGH):
     """Report gaps and overlaps in the mass slices."""
-    lo = XLOW if lo is None else lo
-    hi = XHIGH if hi is None else hi
     ss = sorted(slices)
     msgs = []
     if ss[0][0] > lo:
@@ -488,10 +489,9 @@ def check_slices(slices, lo=None, hi=None):
     return msgs
 
 
-def slice_distributions(entry, slices=None):
+def slice_distributions(entry, slices):
     """sigma_m/m distribution in each mass slice: y-projections of the 2D
     histogram, raw yields (plot_mass_slices normalises copies)."""
-    slices = MASS_SLICES if slices is None else slices
     h2 = entry["h2"]
     xax = h2.GetXaxis()
     probs = array("d", [Q_LO, Q_MID, Q_HI])
@@ -514,291 +514,90 @@ def slice_distributions(entry, slices=None):
     return out
 
 
-def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf,
-                     slices=None):
+def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf):
     """The slice distributions overlaid, with their medians marked."""
-    sl = entry.get("slices") or slice_distributions(entry, slices)
-    if len(sl) < 2:
+    if len(entry["slices"]) < 2:
         return
-
-    # clone before scaling: the table and JSON report raw yields
-    drawn = []
-    for sd in sl:
-        h = sd["h"].Clone(f"{sd['h'].GetName()}_norm")
-        h.SetDirectory(0)
-        n = h.Integral()
-        if n > 0:
-            h.Scale(1.0 / n)
-        drawn.append((sd, h, n))
-
-    esfx = f"_{entry['eta']}" if entry.get("eta") else ""
-    c = style.canvas(f"cslice_{entry['sig']}_{entry['variant']}{esfx}",
-                     ticks=True)
-    keep = []
-
-    ymax = max(h.GetMaximum() for _, h, _ in drawn)
-    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.46,
-                       1 - style.PAD_TOP_MARGIN - 0.06 - 0.05 * len(sl),
-                       1 - style.PAD_RIGHT_MARGIN - 0.02,
-                       1 - style.PAD_TOP_MARGIN - 0.06, 0.027)
-
-    for i, (sd, h, n_sd) in enumerate(drawn):
-        h.SetStats(0)
-        h.SetLineColor(style.color(i))
-        h.SetLineWidth(3)
-        h.SetTitle(f";{xtit};fraction of events")
-        style_axes(h)
-        h.SetMaximum(1.40 * ymax)
-        h.Draw("HIST" if i == 0 else "HIST SAME")
-        keep.append(h)
-
-        ln = ROOT.TLine(sd["median"], 0.0, sd["median"], 1.05 * ymax)
-        ln.SetLineColor(style.color(i))
-        ln.SetLineStyle(ROOT.kDashed)
-        ln.SetLineWidth(2)
-        ln.Draw("SAME")
-        keep.append(ln)
-
-        leg.AddEntry(h, f"{sd['lo']:g}-{sd['hi']:g} GeV  "
-                        f"(med {sd['median']:.4g}, {n_sd:.0f} ev)", "l")
-
-    leg.Draw()
-    keep.append(leg)
-
-    tex = style.latex(0.028)
-    dy = 0.042
-    lines = [f"{entry['sig']}, {label.split(',')[0].strip()}",
-             entry["desc"]]
-    if entry.get("eta"):
+    esfx = f"_{entry['eta']}" if entry["eta"] else ""
+    name = f"{entry['sig']}_slices_{entry['variant']}{esfx}"
+    lines = [f"{entry['sig']}, {label.split(',')[0].strip()}", entry["desc"]]
+    if entry["eta"]:
         lines.append(f"|#eta| topology: {entry['eta']}")
-    lines.append("dashed: median")
-    for i, ln_ in enumerate(lines):
-        tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04, 0.86 - i * dy, ln_)
-    keep.append(tex)
-
-    keep.append(cms_label(c, year))
-    style.save(c, f"{plotdir}/{entry['sig']}_slices_{entry['variant']}"
-                  f"{esfx}_{year}", save_pdf)
+    plot_dists(name,
+               [(sd["h"], sd["median"], style.color(i), 1,
+                 f"{sd['lo']:g}-{sd['hi']:g} GeV  "
+                 f"(med {sd['median']:.4g}, {sd['n']:.0f} ev)")
+                for i, sd in enumerate(entry["slices"])],
+               xtit, lines, year, f"{plotdir}/{name}_{year}", save_pdf)
 
 
-def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf,
-                  normalise=False):
-    """sigma_m/m for BB, BE and EE overlaid, over the mass window.
+def eta_curves(entries, ok, **want):
+    """[(label, entry, colour, line style)]: BB, BE, EE and, last, the
+    inclusive (dashed black), of the entries matching `want` that pass
+    `ok`; [] with fewer than two topologies."""
+    entries = [e for e in entries if ok(e)]
+    rows = [(b["short"], find(entries, eta=b["short"], **want))
+            for b in eta_bins()]
+    rows = [(sh, e, style.color(i), 1) for i, (sh, e) in enumerate(
+        (sh, e) for sh, e in rows if e)]
+    incl = find(entries, eta="", **want)
+    if len(rows) < 2:
+        return []
+    if incl:
+        rows.append(("inclusive", incl, ROOT.kBlack, ROOT.kDashed))
+    return rows
 
-    Unlike a mass split, the eta topology is not correlated with the
-    resolution through the reconstruction, so a difference here is the
-    detector's. Raw weighted counts (the categories partition the sample),
-    or unit area with normalise (--eta-norm).
-    """
-    shorts = [b["short"] for b in eta_bins()]
+
+def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf, normalise):
+    """sigma_m/m for BB, BE and EE overlaid: raw weighted counts, or unit
+    area with normalise (--eta-norm)."""
     for vkey in sorted({e["variant"] for e in entries}):
         for sig in sorted({e["sig"] for e in entries}):
-            rows = [(sh, next((e for e in entries
-                               if e["variant"] == vkey and e["sig"] == sig
-                               and e.get("eta") == sh), None))
-                    for sh in shorts]
-            rows = [(sh, e) for sh, e in rows if e and e["h1"].Integral() > 0]
-            if len(rows) < 2:
-                continue
-            incl = next((e for e in entries
-                         if e["variant"] == vkey and e["sig"] == sig
-                         and not e.get("eta")
-                         and e["h1"].Integral() > 0), None)
-
-            # clone before scaling
-            curves = []
-            for i, (sh, e) in enumerate(rows):
-                h = e["h1"].Clone(f"etad_{sig}_{vkey}_{sh}")
-                h.SetDirectory(0)
-                yield_ = h.Integral()
-                if normalise and yield_ > 0:
-                    h.Scale(1.0 / yield_)
-                curves.append((sh, h, yield_, e["median"], style.color(i)))
-            if incl is not None:
-                h = incl["h1"].Clone(f"etad_{sig}_{vkey}_incl")
-                h.SetDirectory(0)
-                yi = h.Integral()
-                if normalise and yi > 0:
-                    h.Scale(1.0 / yi)
-                curves.append(("inclusive", h, yi, incl["median"],
-                               ROOT.kBlack))
-
-            ymax = max(h.GetMaximum() for _, h, _, _, _ in curves)
-            c = style.canvas(f"cetad_{sig}_{vkey}", ticks=True)
-            keep = []
-            leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.44,
-                               1 - style.PAD_TOP_MARGIN - 0.06
-                               - 0.048 * len(curves),
-                               1 - style.PAD_RIGHT_MARGIN - 0.02,
-                               1 - style.PAD_TOP_MARGIN - 0.06, 0.026)
-
-            for j, (sh, h, yield_, med, col) in enumerate(curves):
-                h.SetStats(0)
-                h.SetLineColor(col)
-                h.SetLineWidth(3)
-                if sh == "inclusive":
-                    h.SetLineStyle(ROOT.kDashed)
-                h.SetTitle(f";{xtit};"
-                           + ("fraction of events" if normalise else "Events"))
-                style_axes(h)
-                h.SetMaximum(1.45 * ymax)
-                h.Draw("HIST" if j == 0 else "HIST SAME")
-                keep.append(h)
-
-                leg.AddEntry(h, f"{sh}  (med {med:.4g}, {yield_:.0f} ev)",
-                             "l")
-            leg.Draw()
-            keep.append(leg)
-
-            tex = style.latex(0.028)
-            lines = [f"{sig}, {label.split(',')[0].strip()}",
-                     rows[0][1]["desc"]]
-            for k, ln_ in enumerate(lines):
-                tex.DrawLatex(style.PAD_LEFT_MARGIN + 0.04,
-                              0.86 - k * 0.042, ln_)
-            keep.append(tex)
-
-            keep.append(cms_label(c, year))
-            style.save(c, f"{plotdir}/{sig}_etadist_{vkey}_{year}", save_pdf)
+            rows = eta_curves(entries, lambda e: e["h1"].Integral() > 0,
+                              variant=vkey, sig=sig)
+            if rows:
+                name = f"{sig}_etadist_{vkey}"
+                plot_dists(name,
+                           [(e["h1"], e["median"], col, sty,
+                             f"{sh}  (med {e['median']:.4g}, "
+                             f"{e['h1'].Integral():.0f} ev)")
+                            for sh, e, col, sty in rows],
+                           xtit, [f"{sig}, {label.split(',')[0].strip()}",
+                                  rows[0][1]["desc"]],
+                           year, f"{plotdir}/{name}_{year}", save_pdf,
+                           normalise, medians=False)
 
 
 def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
     """Median resolution versus mass, one curve per |eta| topology (the
     per-event error behind fitEtaBins' sigmas), one canvas per variant."""
-    shorts = [b["short"] for b in eta_bins()]
     for vkey in sorted({e["variant"] for e in entries}):
-        rows = [(sh, next((e for e in entries
-                           if e["variant"] == vkey and e.get("eta") == sh
-                           and e["prof"][0]), None)) for sh in shorts]
-        rows = [(sh, e) for sh, e in rows if e]
-        if len(rows) < 2:
-            continue
-        incl = next((e for e in entries if e["variant"] == vkey
-                     and not e.get("eta") and e["prof"][0]), None)
-
-        allv = [v for _, e in rows for v in e["prof"][2]]
-        lo, hi = min(allv), max(allv)
-        span = (hi - lo) or 0.1 * abs(hi) or 1.0
-
-        frame = ROOT.TH1F(f"etaf_{vkey}", f";m_{{#mu#mu}} (GeV);{ytit}",
-                          1, XLOW, XHIGH)
-        frame.SetDirectory(0)
-        frame.SetStats(0)
-        frame.SetMinimum(lo - 0.15 * span)
-        frame.SetMaximum(hi + 0.40 * span)
-        style_axes(frame)
-
-        c = style.canvas(f"c_eta_{vkey}", ticks=True)
-        frame.Draw()
-        keep = [frame]
-
-        leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
-                           1 - style.PAD_TOP_MARGIN - 0.04
-                           - 0.048 * (len(rows) + (1 if incl else 0)),
-                           style.PAD_LEFT_MARGIN + 0.44,
-                           1 - style.PAD_TOP_MARGIN - 0.04, 0.027)
-
-        if incl:
-            xs, _, mids, _, _ = incl["prof"]
-            g = median_graph(xs, mids, ROOT.kBlack, 24)
-            g.SetLineStyle(ROOT.kDashed)
-            g.SetMarkerSize(0)
-            g.Draw("L SAME")
-            leg.AddEntry(g, f"inclusive  ({incl['median']:.4g})", "l")
-            keep.append(g)
-
-        for i, (sh, e) in enumerate(rows):
-            xs, los, mids, his, _ = e["prof"]
-            col = style.color(i)
-            band = band_graph(xs, los, his, col)
-            band.Draw("F SAME")
-            g = median_graph(xs, mids, col)
-            g.SetMarkerSize(0)
-            g.Draw("L SAME")
-            keep += [band, g]
-            leg.AddEntry(g, f"{sh}  ({e['median']:.4g})", "l")
-
-        leg.Draw()
-        keep.append(leg)
-
-        tex = style.latex(0.026)
-        tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.42,
-                      style.PAD_BOTTOM_MARGIN + 0.05,
-                      "line: median   band: 16-84%")
-        tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.42,
-                      style.PAD_BOTTOM_MARGIN + 0.02, f"{label}, {vkey}")
-        keep.append(tex)
-
-        keep.append(cms_label(c, year))
-        style.save(c, f"{plotdir}/eta_compare_{vkey}_{year}", save_pdf)
+        rows = eta_curves(entries, lambda e: e["prof"][0], variant=vkey)
+        if rows:
+            plot_medians(f"eta_compare_{vkey}",
+                         [(e, col, sty, sh != "inclusive",
+                           f"{sh}  ({e['median']:.4g})")
+                          for sh, e, col, sty in rows],
+                         ytit, ["line: median   band: 16-84%",
+                                f"{label}, {vkey}"], year,
+                         f"{plotdir}/eta_compare_{vkey}_{year}", save_pdf)
 
 
 def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
     """Pre- (dashed) versus post-FSR (solid) median resolution, one colour
-    per sample, medians only. FSR recovery should put solid below dashed."""
-    samples = []
-    for e in entries:
-        if e["sig"] not in samples:
-            samples.append(e["sig"])
-    pairs = []
-    for sig in samples:
-        pre = next((e for e in entries
-                    if e["sig"] == sig and e["variant"] == "preFSR"
-                    and e["prof"][0]), None)
-        post = next((e for e in entries
-                     if e["sig"] == sig and e["variant"] == "postFSR"
-                     and e["prof"][0]), None)
-        if pre and post:
-            pairs.append((sig, pre, post))
-    if not pairs:
-        return
-
-    allv = [v for _, a, b in pairs for e in (a, b) for v in e["prof"][2]]
-    lo, hi = min(allv), max(allv)
-    span = (hi - lo) or 0.1 * abs(hi) or 1.0
-
-    frame = ROOT.TH1F("fsr_frame", f";m_{{#mu#mu}} (GeV);{ytit}",
-                      1, XLOW, XHIGH)
-    frame.SetDirectory(0)
-    frame.SetStats(0)
-    frame.SetMinimum(lo - 0.15 * span)
-    frame.SetMaximum(hi + 0.40 * span)
-    style_axes(frame)
-
-    c = style.canvas("cfsr", ticks=True)
-    frame.Draw()
-    keep = [frame]
-
-    leg = style.legend(style.PAD_LEFT_MARGIN + 0.04,
-                       1 - style.PAD_TOP_MARGIN - 0.04 - 0.048 * (2 * len(pairs)),
-                       style.PAD_LEFT_MARGIN + 0.46,
-                       1 - style.PAD_TOP_MARGIN - 0.04, 0.026)
-
-    for i, (sig, pre, post) in enumerate(pairs):
-        col = style.color(i)
-        for e, lstyle in ((pre, ROOT.kDashed), (post, ROOT.kSolid)):
-            xs, _, mids, _, _ = e["prof"]
-            g = median_graph(xs, mids, col)
-            g.SetLineStyle(lstyle)
-            g.SetMarkerSize(0)
-            g.Draw("L SAME")
-            keep.append(g)
-            med = mids[len(mids) // 2]
-            leg.AddEntry(g, f"{sig}, {e['variant']}  ({med:.4g})", "l")
-
-    leg.Draw()
-    keep.append(leg)
-
-    tex = style.latex(0.026)
-    tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.44,
-                  style.PAD_BOTTOM_MARGIN + 0.05,
-                  "dashed: before FSR   solid: after FSR")
-    tex.DrawLatex(1 - style.PAD_RIGHT_MARGIN - 0.44,
-                  style.PAD_BOTTOM_MARGIN + 0.02, label)
-    keep.append(tex)
-
-    keep.append(cms_label(c, year))
-    style.save(c, f"{plotdir}/fsr_compare_{year}", save_pdf)
+    per sample. FSR recovery should put solid below dashed."""
+    curves = []
+    for sig in dict.fromkeys(e["sig"] for e in entries):
+        pair = [find(entries, sig=sig, variant=v) for v in VARIANT_ORDER]
+        if all(e and e["prof"][0] for e in pair):
+            col = style.color(len(curves) // 2)
+            curves += [(e, col, sty, False, "%s, %s  (%.4g)" % (
+                sig, e["variant"], e["prof"][2][len(e["prof"][2]) // 2]))
+                for e, sty in zip(pair, (ROOT.kDashed, ROOT.kSolid))]
+    if curves:
+        plot_medians("fsr_compare", curves, ytit,
+                     ["dashed: before FSR   solid: after FSR", label], year,
+                     f"{plotdir}/fsr_compare_{year}", save_pdf)
 
 
 # ---------------------------------------------------------------------------
@@ -988,12 +787,8 @@ def main():
     if len(variants) > 1:
         print(f"\n{'sample':<7}{'pre':>11}{'post':>11}{'change':>10}")
         for sig in args.sig:
-            pre = next((e for e in entries if e["sig"] == sig
-                        and e["variant"] == "preFSR"
-                        and not e.get("eta")), None)
-            post = next((e for e in entries if e["sig"] == sig
-                         and e["variant"] == "postFSR"
-                         and not e.get("eta")), None)
+            pre, post = (find(entries, sig=sig, variant=v, eta="")
+                         for v in VARIANT_ORDER)
             if not (pre and post and pre["median"]):
                 continue
             rel = (post["median"] - pre["median"]) / pre["median"]
@@ -1005,8 +800,7 @@ def main():
     for e in entries:
         plot_2d(e, outdir, year, ytit, args.pdf)
         if e.get("slices"):
-            plot_mass_slices(e, outdir, year, label, ytit, args.pdf,
-                             slices)
+            plot_mass_slices(e, outdir, year, label, ytit, args.pdf)
     # the sample overlays use the inclusive category only
     incl_entries = [e for e in entries if not e.get("eta")]
     n_samples = len({e["sig"] for e in incl_entries})
@@ -1023,7 +817,7 @@ def main():
     if any(e.get("eta") for e in entries):
         plot_eta_compare(entries, outdir, year, label, ytit, args.pdf)
         plot_eta_dist(entries, outdir, year, label, ytit, args.pdf,
-                      normalise=args.eta_norm)
+                      args.eta_norm)
 
     # ---- json ----------------------------------------------------------
     dump = {}

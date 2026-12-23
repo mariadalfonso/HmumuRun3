@@ -557,8 +557,8 @@ def _annotate(nom, chi2_ndf, yield_, n_mc, n_eff, label):
                               order, COND_LABELS, y=0.86)
 
 
-def plot_resolution(r, r_values, w_values, keys, label, outbase, year,
-                    save_pdf, n_curve=400):
+def plot_resolution(r, r_values, w_values, keys, label, outbase, save_pdf,
+                    n_curve=400):
     """Validation of the kernel estimate: the weighted MC density of r
     (points) and the RooKeysPdf (line).
 
@@ -855,8 +855,7 @@ def main():
     print(f"\n  chi2/ndf (projected) = {chi2_ndf:.3f}"
           "     <-- compare with the 1D DSCB on the same sample")
     if keys is not None:
-        plot_resolution(r, r_all, w_all, keys, label, outbase, args.year,
-                        args.pdf)
+        plot_resolution(r, r_all, w_all, keys, label, outbase, args.pdf)
 
     # ---- the binned 1D reference, on the same events -------------------
     ref = None
