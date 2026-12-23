@@ -168,11 +168,14 @@ def load_config(args):
         nbkg = rec["normalization"]["value"]
         sigfile = sigfile or os.path.join(
             wsdir, f"Signal_{cfg['tag']}_params.json")
-        # the functions of the --members families cards
-        import bkgOrders
-        from fitlib import makeWorkspaces
-        functions = makeWorkspaces.bkg_members(
-            rec, "families", bkgOrders.orders_for(cfg["tag"]), args.json)
+        if not args.functions:      # those of the --members families cards
+            import bkgOrders
+            from fitlib import makeWorkspaces
+            # JSONs from before bkgFit.py --single have the envelope only
+            if "family_picks" not in rec:
+                rec["family_picks"] = rec["envelope"]
+            functions = makeWorkspaces.bkg_members(
+                rec, "families", bkgOrders.orders_for(cfg["tag"]), args.json)
         if args.step == "minima" or args.truth_fits == "best":
             cfg["spectrum"], _ = histogram(
                 os.path.join(wsdir, prov["data_file"]), f"data_{cfg['tag']}")
