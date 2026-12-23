@@ -117,10 +117,11 @@ from concurrent.futures import ThreadPoolExecutor
 import ROOT
 
 from fitlib import pdfDefinitions as pdefs
-from fitlib import config, corePdf, fewz, style, toyGof
+from fitlib import config, style, toyGof
+from fitlib.backgroundModel import corePdf, fewz
 from fitlib.bkgOrders import short_name
 
-# the FEWZ pdfs' expected RooBinIntegrator warnings (fitlib/fewz.py);
+# the FEWZ pdfs' expected RooBinIntegrator warnings (backgroundModel/fewz.py);
 # biasDiagnose.py gets this through its import
 fewz.quiet_bin_integrator()
 

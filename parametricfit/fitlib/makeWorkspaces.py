@@ -38,8 +38,9 @@ import os
 
 import ROOT
 
-from . import config, corePdf
+from . import config
 from . import pdfDefinitions as pdefs
+from .backgroundModel import corePdf
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)

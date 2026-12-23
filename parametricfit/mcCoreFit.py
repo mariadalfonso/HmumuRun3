@@ -3,7 +3,7 @@ mcCoreFit.py -- fit the frozen background cores to the Drell-Yan MC.
 
 Per BDT bin, the weighted DY MC (BKG_DY_TAGS in fitlib/prepareFits.py: QCD
 DY, plus EWK Z in VBF) is fitted over the full window (no signal, so
-unblinded) with three shapes (fitlib/mcCore.py):
+unblinded) with three shapes (fitlib/backgroundModel/mcCore.py):
 
     mcexp   2Exp
     mcpow   2Pow
@@ -36,7 +36,8 @@ import random
 
 import ROOT
 
-from fitlib import config, dyCore, mcCore, style
+from fitlib import config, style
+from fitlib.backgroundModel import dyCore, mcCore
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
 
@@ -103,7 +104,7 @@ def gof_vs_mc(x, h, pdf, npar):
 
 
 def lo_core_hist(name, nbins, total):
-    """The bare LO DY core (fitlib/dyCore.py, the base of mcdy) as a
+    """The bare LO DY core (backgroundModel/dyCore.py, the base of mcdy) as a
     histogram in the plot binning, normalised to `total` in the window."""
     h = ROOT.TH1D(name, "", nbins, config.XLOW, config.XHIGH)
     h.SetDirectory(0)

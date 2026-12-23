@@ -23,7 +23,8 @@ singularity shell --cleanenv -B /work -B /ceph --nv /work/submit/jaeyserm/softwa
 | where | what |
 |---|---|
 | top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (`biasDiagnose.py`: why a bias cell fails; `submitBias.py`: on Slurm); `optimizeBins.py`: the BDT bins; `dyCoreCompare.py`: the FEWZ spline against the new FEWZ and DYTurbo DY shapes |
-| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `fewz_spline.root`, `fewz_smooth.csv` and `dyturbo_smooth.csv` (for `dyCoreCompare.py`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`fitlib/bkgOrders.py`) |
+| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `fewz_smooth.csv` and `dyturbo_smooth.csv` (for `dyCoreCompare.py`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`fitlib/bkgOrders.py`) |
+| `fitlib/backgroundModel/` | the background PDFs, one module per group of families (list in its `__init__.py`), and `fewz_spline.root` |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
 ## Workflow

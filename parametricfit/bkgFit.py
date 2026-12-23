@@ -67,7 +67,8 @@ import os
 
 import ROOT
 
-from fitlib import bdtBins, bkgTable, bwz, config, fewz, mcCore, style
+from fitlib import bdtBins, bkgTable, config, style
+from fitlib.backgroundModel import bwz, fewz, mcCore
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
 from fitlib import pdfDefinitions as pdefs
@@ -855,7 +856,7 @@ def main():
             accepted_status=list(args.accept),
             nll_penalty_per_par=NLL_PENALTY_PER_PAR,
             bernstein_coefficients=pdefs.BERN_COEFFICIENTS,
-            landau_width=pdefs.agnostic.S_FIXED,
+            landau_width=pdefs.empirical.S_FIXED,
             model_set=model_set,
             background_model="single" if args.single else "envelope",
             observable=x.GetName(), data_file=os.path.basename(datafile)),

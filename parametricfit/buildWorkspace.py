@@ -49,9 +49,10 @@ import re
 import subprocess
 import sys
 
-from fitlib import bdtBins, bkgOrders, config, corePdf
+from fitlib import bdtBins, bkgOrders, config
 from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
+from fitlib.backgroundModel import corePdf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

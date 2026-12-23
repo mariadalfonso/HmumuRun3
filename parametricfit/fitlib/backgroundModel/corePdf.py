@@ -45,7 +45,7 @@ bin's multipdf starts at its own fitted values.
 
 import ROOT
 
-from . import pdfDefinitions as pdefs
+from .. import pdfDefinitions as pdefs
 
 CORES = ["bwzredux3", "fewzbern3", "exp2"]
 POSITIVE_RANGE = (0.0, 10.0)        # Bernstein coefficients of the SMF

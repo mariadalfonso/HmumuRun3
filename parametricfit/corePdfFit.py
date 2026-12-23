@@ -5,7 +5,7 @@ sidebands of all BDT bins of a category at once.
     python corePdfFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
     python corePdfFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --smf-order 3 3 2
 
-The model (fitlib/corePdf.py): one of three cores (BWZRedux, FEWZ x
+The model (fitlib/backgroundModel/corePdf.py): one of three cores (BWZRedux, FEWZ x
 Bernstein, S-exponential; 3 parameters each) shared by all bins, times
 each bin's own Bernstein shape modifier (SMF). Every fit is simultaneous:
 the sum of the bins' masked sideband NLLs, the core parameters common.
@@ -50,7 +50,8 @@ import os
 import ROOT
 
 import bkgFit
-from fitlib import bdtBins, bwz, config, corePdf, style
+from fitlib import bdtBins, config, style
+from fitlib.backgroundModel import bwz, corePdf
 from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
 
@@ -391,7 +392,7 @@ def main():
                                   is not None else "F-test"),
                 f_threshold=bkgFit.F_THRESHOLD,
                 bernstein_coefficients=pdefs.BERN_COEFFICIENTS,
-                landau_width=pdefs.agnostic.S_FIXED),
+                landau_width=pdefs.empirical.S_FIXED),
             "smf_ftest": ftests,
             "members": ok, "best": best, "dropped": dropped,
             "accepted_status": list(args.accept),

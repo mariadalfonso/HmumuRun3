@@ -1,25 +1,27 @@
 """Shared code of the parametric-fit chain.
 
-  config          fit window, binning, modes per category, lumi, git commit
-  bdtBins         the BDT-bin cuts (SELMVA) and the check of a fit's cut
-  style           CMS plot style and labels; sets ROOT up for batch plots
-  signal          the signal fit (fit_one) and its plots (plot_fit)
-  pdfDefinitions  signal and background PDFs, the candidate list
-  dyCore          the Drell-Yan core families, dyexp and dypow
-  bwz             the Breit-Wigner Z families of the Run 2 note (eqs. 5.1-5.4)
-  fewz            FEWZ spline x Bernstein (Run 2 note eq. 5.5); fewz_spline.root
-  agnostic        exp/pow + constant, Landau x Bernstein (Run 2 note eqs. 5.9-5.11)
-  mcCore          background families on a core fitted to the background MC
-  corePdf         the Run 2 core-PDF (note Sec. 6.4.2): a core shared by the
-                  bins x a Bernstein shape modifier per bin
-  gof             the binned chi2 goodness of fit (bkgFit.py, mcCoreFit.py)
-  toyGof          the same goodness of fit for the bias study's toy fits
-  bkgTable        the Run 2 note's Table 6.13 from bkgFit.py's output
-  prepareFits     input histograms, eras and luminosities
-  makeWorkspaces  step of buildWorkspace.py: rebuild the models for Combine
-  bwsHrare        step of buildWorkspace.py: write the datacard
+Settings and inputs
+  config           fit window, binning, modes per category, lumi, JSON I/O
+  bdtBins          the BDT-bin cuts (SELMVA) and the check of a fit's cut
+  prepareFits      input files and mass histograms, eras and luminosities
+  style            CMS plot style and labels; sets ROOT up for batch plots
 
-Import from parametricfit/ (from fitlib import pdfDefinitions); run the two
-steps as modules, e.g. python -m fitlib.makeWorkspaces, as
-buildWorkspace.py does.
+Models and fits
+  signal           the signal fit (fit_one) and its plots (plot_fit)
+  pdfDefinitions   the signal PDF, and the list of background families with
+                   their orders and labels
+  backgroundModel/ the background PDFs, one module per group of families
+  gof              the binned chi2 goodness of fit
+  toyGof           the same for the bias study's toy fits
+
+Background selection
+  bkgTable         the Run 2 note's Table 6.13 from bkgFit.py's output
+  bkgOrders        each bin's selected orders (bkg_orders.json)
+
+Steps of buildWorkspace.py
+  makeWorkspaces   rebuild the models for Combine
+  bwsHrare         write the datacard
+
+Import from parametricfit/ (from fitlib import pdfDefinitions); run the
+steps as modules, e.g. python -m fitlib.makeWorkspaces.
 """

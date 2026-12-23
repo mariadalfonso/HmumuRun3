@@ -1,13 +1,13 @@
 """
-pdfDefinitions.py -- the signal DSCB and every background candidate, the
-families and their labels. The bern / exp / pow families are built here,
-the others in dyCore, bwz, fewz, agnostic and mcCore.
+pdfDefinitions.py -- the signal DSCB, and the list of background families
+with their members and labels. The background PDFs themselves are in
+backgroundModel/.
 """
 import ROOT
-from ROOT import RooRealVar, RooBernstein
-from ROOT import RooExponential, RooAddPdf, RooGenericPdf, RooArgList, RooFormulaVar
+from ROOT import RooArgList, RooRealVar
 
-from . import agnostic, bwz, config, dyCore, fewz, mcCore
+from . import config
+from .backgroundModel import bwz, dyCore, empirical, fewz, mcCore
 
 
 class PDFDefinitions:
@@ -23,75 +23,12 @@ class PDFDefinitions:
         Returns {'pdfs', 'params', 'components', 'formulas'}: hold on to all
         of it, or PyROOT deletes the objects the pdfs point to.
         """
-        params, pdfs, components, formulas = {}, {}, {}, {}
+        pdfs, params, components, formulas = empirical.create_sum_pdfs(x, tag)
 
-        # ===== BERNSTEIN: c0 = 1, c_k = bern_c<k>^2 >= 0 (bwz.BERN_RANGE) ==
-        params['bern_c0'] = RooRealVar(f'bern_c0_{tag}', 'bern_c0', 1.)
-        coefs = [params['bern_c0']]
-        for k in range(1, 6):
-            p = bwz.add_var(params, tag, f'bern_c{k}', bwz.BERN_INIT,
-                            bwz.BERN_RANGE, bwz.BERN_STEP)
-            formulas[f'bern_sq{k}'] = RooFormulaVar(
-                f'bern_sq{k}_{tag}', f'bern_c{k}^2', '@0*@0', RooArgList(p))
-            coefs.append(formulas[f'bern_sq{k}'])
-        for o in range(1, 6):
-            args = RooArgList()
-            for c in coefs[:o + 1]:
-                args.add(c)
-            pdfs[f'bern{o}'] = RooBernstein(f'bern{o}_{tag}', f'bern{o}', x,
-                                            args)
-
-        # ===== SUMS OF 1-3 EXPONENTIALS / POWER LAWS =====
-        # the object names (underscores or not) are those of the existing
-        # workspaces; keep them
-        def var(key, name, *val):
-            params[key] = RooRealVar(f'{name}{tag}', name, *val)
-
-        def fractions(kind, c1, c2):
-            formulas[f'{kind}_frac1'] = RooFormulaVar(
-                f"{kind}_frac1{tag}", "@0", RooArgList(c1))
-            formulas[f'{kind}_frac2'] = RooFormulaVar(
-                f"{kind}_frac2{tag}", "(1-@0)*@1", RooArgList(c1, c2))
-
-        def sums(kind, sep, comps):
-            fr = [formulas[f'{kind}_frac1'], formulas[f'{kind}_frac2']]
-            pdfs[f'{kind}1'] = comps[0]
-            for n in (2, 3):
-                pdfs[f'{kind}{n}'] = RooAddPdf(
-                    f'{kind}{n}{sep}{tag}', f'{kind}{n}',
-                    RooArgList(*comps[:n]), RooArgList(*fr[:n - 1]))
-
-        for k, val in enumerate([(-0.0207, -10., 10.), (-1e-2, -10, 10),
-                                 (-1e-3, -10, 10)], 1):
-            var(f'exp_p{k}', f'exp_p{k}', *val)
-        for k in (1, 2):
-            var(f'exp_c{k}', f'exp_c{k}', 0.5, 0., 1.)
-        fractions('exp', params['exp_c1'], params['exp_c2'])
-        exps = [RooExponential(f'exp1_{tag}', 'exp1', x, params['exp_p1'])] + [
-            RooExponential(f'single_exp{k}{tag}', f'single_exp{k}', x,
-                           params[f'exp_p{k}']) for k in (2, 3)]
-        components.update(zip(['pdf_exp1', 'pdf_single_exp2',
-                               'pdf_single_exp3'], exps))
-        sums('exp', '', exps)
-
-        var('frac1', 'frac1', 0.3, 0., 1.)
-        var('frac2', 'frac2', 0.5, 0., 1.)
-        fractions('pow', params['frac1'], params['frac2'])
-        for k, val in enumerate([(-2.555, -10., 10.), (-8., -20., 10.),
-                                 (-10., -20., 10.)], 1):
-            var(f'pow_p{k}', f'p{k}', *val)
-        pows = [RooGenericPdf(f'{nm}_{tag}', nm, 'TMath::Power(@0,@1)',
-                              RooArgList(x, params[f'pow_p{k}']))
-                for k, nm in enumerate(['pow1', 'pow2comp', 'pow3comp'], 1)]
-        components.update(zip(['pdf_pow1', 'pdf_pow2_comp', 'pdf_pow3_comp'],
-                              pows))
-        sums('pow', '_', pows)
-
-        # ===== the other families =====
         # dyCore: DY core x correction; bwz: BWZ, Run 2 note eqs. 5.1-5.4;
-        # fewz: FEWZ x Bern, 5.5; agnostic: exp/pow + const, Landau x Bern,
+        # fewz: FEWZ x Bern, 5.5; empirical: exp/pow + const, Landau x Bern,
         # 5.9-5.11; mcCore: MC-tuned core x correction
-        for mod in (dyCore, bwz, fewz, agnostic):
+        for mod in (dyCore, bwz, fewz, empirical):
             more_pdfs, more_params = mod.create_pdfs(x, tag)
             pdfs.update(more_pdfs)
             params.update(more_params)
@@ -142,7 +79,7 @@ BKG_NPAR = {
     **dyCore.NPAR,
     **bwz.NPAR,
     **fewz.NPAR,
-    **agnostic.NPAR,
+    **empirical.NPAR,
     **mcCore.NPAR,                      # only with an MC core file
 }
 
@@ -154,14 +91,14 @@ BKG_FAMILIES = {
     **dyCore.FAMILIES,                  # dyexp, dypow
     **bwz.FAMILIES,                     # bwzbern, bwzgamma, bwzredux
     **fewz.FAMILIES,                    # fewzbern
-    **agnostic.FAMILIES,                # expconst, powconst, landbern
+    **empirical.FAMILIES,               # expconst, powconst, landbern
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
 }
 # {member: family}
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
 # The families of the Run 2 note, Sec. 5.3 (bkgFit.py --all-run2): the
-# physics-inspired 5.1-5.5 and the agnostic 5.6-5.11.
+# physics-inspired 5.1-5.5 and the empirical 5.6-5.11.
 RUN2_FAMILIES = [
     "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5
     "bernstein", "exponential", "power",                    # 5.6-5.8
@@ -201,7 +138,7 @@ def family_member(fam, order):
     return found[0]
 
 
-# How the Bernstein parameters enter (c_k = p_k^2, bwz.py), recorded in
+# How the Bernstein parameters enter (c_k = p_k^2, backgroundModel/bwz.py), recorded in
 # every fit JSON's provenance ("bernstein_coefficients")
 BERN_COEFFICIENTS = "squared"
 

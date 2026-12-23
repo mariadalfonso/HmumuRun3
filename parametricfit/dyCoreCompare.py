@@ -1,14 +1,13 @@
 """
 dyCoreCompare.py -- compare Drell-Yan m_mumu shape predictions with the
-FEWZ spline the fit uses now (fitlib/fewz.py, fewz_spline.root).
+FEWZ spline the fit uses now (fitlib/backgroundModel/fewz.py).
 
     key        label             source
-    fewz_cur   FEWZ (current)    fitlib/fewz_spline.root, fewz_spline
+    fewz_cur   FEWZ (current)    fitlib/backgroundModel/fewz_spline.root
     fewz_new   FEWZ (new)        fitlib/fewz_smooth.csv
     dyturbo    DYTurbo           fitlib/dyturbo_smooth.csv
 
-All three sit in fitlib/ next to fewz.py (--csv-dir reads the two CSVs
-from elsewhere). The CSVs (columns mass, sigma, 0.01 GeV apart) become
+--csv-dir reads the two CSVs from elsewhere. The CSVs (columns mass, sigma, 0.01 GeV apart) become
 TSpline3s with knots every KNOT_STEP GeV, like the current file; that
 reproduces the CSV to < 1e-5 in the fit window. The curves and fits use
 only the SHAPE, each normalised over the window; DYcore_shapes.png also
@@ -50,10 +49,12 @@ import numpy as np
 import ROOT
 
 import mcCoreFit
-from fitlib import config, fewz, style
-from fitlib.bwz import BERN_INIT, BERN_RANGE, BERN_STEP, bernstein
+from fitlib import config, style
+from fitlib.backgroundModel import fewz
+from fitlib.backgroundModel.bwz import (BERN_INIT, BERN_RANGE, BERN_STEP,
+                                        bernstein)
 
-DEFAULT_CSV_DIR = os.path.dirname(fewz.FEWZ_FILE)     # fitlib/
+DEFAULT_CSV_DIR = os.path.dirname(os.path.abspath(config.__file__))  # fitlib/
 CSV_FILES = {"fewz_new": "fewz_smooth.csv", "dyturbo": "dyturbo_smooth.csv"}
 KNOT_STEP = 0.25               # GeV between spline knots, as fewz_spline
 
@@ -241,7 +242,7 @@ def make_pdfs(x, key, sp, order, tag):
     """(raw pdf, fitted pdf, its free coefficients) for one prediction.
 
     raw: the spline alone, no free parameter. fitted: spline x Bern_order,
-    built as fitlib/fewz.py builds fewzbern<order>."""
+    built as backgroundModel/fewz.py builds fewzbern<order>."""
     lo, hi = x.getMin(), x.getMax()
     core = fewz.spline_to_expr(sp, lo, hi)
     raw = fewz.precise_integration(ROOT.RooGenericPdf(
