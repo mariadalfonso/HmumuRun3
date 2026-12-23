@@ -1,39 +1,23 @@
-"""
-mcCore.py -- background families on a core tuned to the background MC.
+"""Families on a core fitted to the background MC and frozen (flashgg's setup):
 
     background(m) = core_MC(m) * exp(a1*T1(t) + ... + an*Tn(t))
-
-The flashggFinalFit ggH setup. The core is a smooth shape fitted to the
-category's background MC once (mcCoreFit.py) and then FROZEN: its
-parameters are numbers in the formula, never floated on data. Only the
-correction is fitted on the data sideband, exactly as for dyexp. Three
-cores, after flashgg DYCore/src/RooDYTexpcore, RooDYTPowcore, RooDYCoreMod:
 
     mcexp  f*exp(b1*t + b2*t^2 + b3*t^3) + (1-f)*exp(b4*t)          (2Exp)
     mcpow  f*x^-(b1 + b2*d + b3*d^2) + (1-f)*x^-b4                  (2Pow)
     mcdy   LO DY core (dyCore.py) * (1 + c1*T1 + c2*T2 + c3*T3)
 
-with t = the fit window mapped onto [-1, 1], x = m/125, d = x - 1 and
-f = 1/(1 + exp(-theta)). flashgg writes the 2Pow exponent in x rather than
-d; a quadratic in x is a quadratic in d, so it is the same shape, but the
-fit is far better conditioned around x = 1.
-
-The correction is ours, not flashgg's 1 + 0.5*sum(a_i T_i): the exponential
-keeps the PDF positive for any coefficient.
-
-mcCoreFit.py writes the frozen numbers to WS_<year>/MCcore_<tag>.json;
-bkgFit.py copies them into Bkg_<tag>_params.json, so makeWorkspaces.py
-rebuilds the same PDFs without the MC.
+t = the window mapped onto [-1, 1], x = m/125, d = x - 1, f = 1/(1+exp(-theta)).
+mcCoreFit.py fits the cores; only the correction floats on data.
 """
 
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
 from . import dyCore
 
-MAX_ORDER = 4               # mcexp1-4, mcpow1-4, mcdy1-4
+MAX_ORDER = 4
 COEF_RANGE = dyCore.COEF_RANGE
 
-# core model -> (parameter names, start values, ranges) for the MC fit
+# (parameter names, start values, ranges) for the MC fit
 CORES = {
     "mcexp": (["theta", "b1", "b2", "b3", "b4"],
               [0.0, -1.0, 0.0, 0.0, -0.3],
@@ -47,18 +31,13 @@ CORES = {
 }
 CORE_LABEL = {"mcexp": "2Exp", "mcpow": "2Pow", "mcdy": "DY core #times Cheb3"}
 
-# number of FREE parameters of each candidate (the core adds none), and the
-# nested families; merged into BKG_NPAR and BKG_FAMILIES in pdfDefinitions
+# number of free parameters
 NPAR = {f"{c}{n}": n for c in CORES for n in range(1, MAX_ORDER + 1)}
 FAMILIES = {c: [f"{c}{n}" for n in range(1, MAX_ORDER + 1)] for c in CORES}
 
 
 def core_expr(model, p, m, lo, hi):
-    """The core as a formula string in the mass `m`.
-
-    p: one string per parameter of CORES[model], either a reference
-    ("@1") for the MC fit or a number (repr) once frozen.
-    """
+    """The core as a formula string in `m`; p: one term per parameter"""
     t = dyCore.cheb_t(m, lo, hi)
     if model == "mcexp":
         th, b1, b2, b3, b4 = p
@@ -76,16 +55,13 @@ def core_expr(model, p, m, lo, hi):
         c1, c2, c3 = p
         T = dyCore.cheb_terms(t)
         corr = f"(1+{c1}*{T[0]}+{c2}*{T[1]}+{c3}*{T[2]})"
-        # guard: a linear correction can dip below zero far from the MC
+        # the correction can dip below zero far from the MC
         return f"({dyCore.core_expr(m)}*TMath::Max({corr},1e-9))"
     raise KeyError(f"unknown MC core '{model}' (have {sorted(CORES)})")
 
 
 def make_fit_pdf(x, model, tag):
-    """The core with FLOATING parameters, for the fit to the MC.
-
-    Returns (pdf, [RooRealVar]); keep both alive.
-    """
+    """The core with floating parameters: (pdf, parameters)"""
     names, starts, ranges = CORES[model]
     pars = [RooRealVar(f"{model}_core_{n}_{tag}", n, s, *r)
             for n, s, r in zip(names, starts, ranges)]
@@ -99,10 +75,7 @@ def make_fit_pdf(x, model, tag):
 
 
 def frozen_expr(model, values, m, lo, hi):
-    """The core with its MC-fit values written in as numbers.
-
-    values: {parameter name: value} as mcCoreFit.py stores it.
-    """
+    """The core with its MC-fit values ({name: value}) written in"""
     names = CORES[model][0]
     missing = [n for n in names if n not in values]
     if missing:
@@ -112,12 +85,7 @@ def frozen_expr(model, values, m, lo, hi):
 
 
 def create_pdfs(x, tag, mc_core):
-    """Every mcexp / mcpow / mcdy candidate whose core is in mc_core.
-
-    mc_core: {model: {parameter: value}}, the "cores" block of
-    MCcore_<tag>.json. A model missing there gives no candidates.
-    Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
-    """
+    """(pdfs, params) of every member whose core is in mc_core"""
     lo, hi = x.getMin(), x.getMax()
     cheb = dyCore.cheb_terms(dyCore.cheb_t("@0", lo, hi))
     pdfs, params = {}, {}
@@ -136,5 +104,4 @@ def create_pdfs(x, tag, mc_core):
 
 
 def is_member(name):
-    """True for an mcexp / mcpow / mcdy candidate name."""
     return name.rstrip("0123456789") in CORES

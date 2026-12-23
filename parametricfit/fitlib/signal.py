@@ -1,11 +1,7 @@
-"""
-signal.py -- the signal shape fit: the model, one fit of one histogram
-(fit_one) and its ratio / pull plots (plot_fit).
+"""The signal shape fit (fit_one) and its ratio / pull plots (plot_fit).
 
-The style and the fit window come from style.py and config.py, looked up as
-module attributes at call time. Study hooks: sigFitDCBG assigns
-signal.make_signal_pdf, signal.PARAM_ORDER and signal.PARAM_LABEL;
-fitMVABins assigns style.header_lines.
+Study hooks: sigFitDCBG replaces make_signal_pdf, PARAM_ORDER and PARAM_LABEL;
+fitMVABins replaces style.header_lines.
 """
 
 import os
@@ -17,17 +13,13 @@ from . import pdfDefinitions as pdefs
 
 def make_signal_pdf(x, tag, scale_unc=pdefs.SCALE_UNC, res_unc=pdefs.RES_UNC,
                     correlated=True):
-    """The DSCB with MH hypothesis + scale/resolution nuisances, from
-    pdfDefinitions.create_signal_pdf (the model makeWorkspaces.py rebuilds
-    in the Combine container). A hook: fit_shape looks it up here at call
-    time. Returns (pdf, bundle).
-    """
+    """The DSCB (pdfDefinitions.create_signal_pdf); a study hook"""
     return pdefs.create_signal_pdf(x, tag, scale_unc=scale_unc,
                                    res_unc=res_unc, correlated=correlated)
 
 
 def near_bound(var, tol=0.01):
-    """True if a floating parameter ended up parked on a limit."""
+    """True if a floating parameter is at a limit"""
     lo, hi = var.getMin(), var.getMax()
     if hi <= lo:
         return False
@@ -47,7 +39,6 @@ PARAM_LABEL = {
 
 
 def fmt_with_unc(label, val, unc, unit=""):
-    """value +/- uncertainty with precision matched to the uncertainty."""
     if unc < 0.025:
         s = f"{label} = {val:.3f} #pm {unc:.3f}"
     elif unc < 0.250:
@@ -60,9 +51,7 @@ def fmt_with_unc(label, val, unc, unit=""):
 
 
 def expected_counts(hist, pdf, x, norm, lo=config.XLOW, hi=config.XHIGH):
-    """[(bin, expected count)] for the bins strictly inside [lo, hi): norm *
-    the normalised density at the bin centre * the bin width. x is restored.
-    """
+    """[(bin, expected count)] inside [lo, hi)"""
     b_lo, b_hi = range_bins(hist, lo, hi)
     nset = ROOT.RooArgSet(x)
     saved = x.getVal()
@@ -75,7 +64,6 @@ def expected_counts(hist, pdf, x, norm, lo=config.XLOW, hi=config.XHIGH):
 
 
 def _make_ratio(hist, pdf, x, norm):
-    """Template/Fit per bin, inside the fit window."""
     b_lo, b_hi = range_bins(hist)
     ratio = ROOT.TH1D(f"ratio_{hist.GetName()}", "",
                       b_hi - b_lo + 1,
@@ -85,7 +73,7 @@ def _make_ratio(hist, pdf, x, norm):
     for i, expected in expected_counts(hist, pdf, x, norm):
         j = i - b_lo + 1
         content = hist.GetBinContent(i)
-        # Empty data bin set to off-scale so nothing is drawn.
+        # empty bin: off scale, not drawn
         if content <= 0 or expected <= 0:
             ratio.SetBinContent(j, -999.0)
             ratio.SetBinError(j, 0.0)
@@ -96,10 +84,8 @@ def _make_ratio(hist, pdf, x, norm):
 
 
 def param_block(nom, chi2_ndf, label, head, keys, labels, y=0.85):
-    """Header lines (style.header_lines(label)) on the left; on the right the
-    `head` lines, then each nom[k] for k in keys with labels[k] = (label,
-    unit), flagged at a bound, then chi2/ndf. Returns the TLatex, for the
-    caller to keep alive until the canvas is written."""
+    """Header lines on the left; on the right the `head` lines, nom[k] for k
+    in keys (labels[k] = (label, unit)) and chi2/ndf. Keep the TLatex alive."""
     latex = ROOT.TLatex()
     latex.SetNDC()
     latex.SetTextFont(42)
@@ -129,7 +115,6 @@ def param_block(nom, chi2_ndf, label, head, keys, labels, y=0.85):
 
 
 def _annotate(nom, chi2_ndf, norm, n_eff, label):
-    """Category / yield / fitted-parameter block on the upper pad."""
     return param_block(nom, chi2_ndf, label,
                        [f"yield = {norm:.1f}", f"N_{{eff}} = {n_eff:.0f}"],
                        PARAM_ORDER, PARAM_LABEL)
@@ -137,8 +122,6 @@ def _annotate(nom, chi2_ndf, norm, n_eff, label):
 
 def fit_legend(frame, x1=None, y1=None, x2=None, y2=None,
                model="DSCB model", data="Simulation"):
-    """Legend for a mass-fit panel: the points, then the curve, taken off
-    the RooPlot by their plotOn names ("dat", "fit")."""
     x1 = style.PAD_LEFT_MARGIN + 0.03 if x1 is None else x1
     x2 = style.PAD_LEFT_MARGIN + 0.25 if x2 is None else x2
     y2 = 0.65 if y2 is None else y2
@@ -156,10 +139,7 @@ def fit_legend(frame, x1=None, y1=None, x2=None, y2=None,
 
 
 def pull_frame_of(x, frame, ndiv=409, line_width=True):
-    """RooPlot of the "dat" vs "fit" pulls of frame, for the lower pad.
-
-    An empty data bin has zero error and an undefined pull, which RooFit
-    sets to 0: those points are removed."""
+    """Pulls of "dat" vs "fit", without the empty bins (pull undefined)"""
     pull_frame = x.frame(ROOT.RooFit.Title(""))
     pull_hist = frame.pullHist("dat", "fit")
     for _i in range(pull_hist.GetN() - 1, -1, -1):
@@ -181,9 +161,8 @@ def pull_frame_of(x, frame, ndiv=409, line_width=True):
 
 def _draw_panels(frame, lowers, name, outbase, save_pdf, upper,
                  guide_width=True):
-    """<outbase>_ratio and <outbase>_pull: frame on the upper pad with
-    upper(pad) drawn over it, and lowers = ((ratio, opt), (pull, opt)) below
-    with a line at 1 (0) and the style.RATIO_GUIDES (PULL_GUIDES)."""
+    """<outbase>_ratio and <outbase>_pull: the fit, and lowers = ((ratio, opt),
+    (pull, opt)) below it"""
     os.makedirs(os.path.dirname(outbase), exist_ok=True)
     for kind, (lower, draw), central, guides in zip(
             ("ratio", "pull"), lowers, (1.0, 0.0),
@@ -216,16 +195,10 @@ def _draw_panels(frame, lowers, name, outbase, save_pdf, upper,
 
 def plot_fit(x, data, pdf, nom, hist, label, outbase, n_float, norm, n_eff,
              year=None, save_pdf=False, scale=1.0):
-    """Write two 2-panel canvases and return chi2/ndf.
+    """Write <outbase>_ratio and <outbase>_pull; returns chi2/ndf.
 
-    <outbase>_ratio.pdf/.png   fit + Template/Fit
-    <outbase>_pull.pdf/.png    fit + pull
-
-    scale: the full-year yield over the MC integral. When it is not 1 the
-    template is drawn scaled by it and labelled with the data luminosity,
-    so the plot shows the yield the workspace carries; the pulls, ratio and
-    chi2 do not change under a constant scale.
-    """
+    scale: full-year yield over MC integral; draws the template at the yield
+    the workspace carries."""
     if scale != 1.0:
         hist = hist.Clone(f"{hist.GetName()}_full_year")
         hist.SetDirectory(0)
@@ -248,11 +221,10 @@ def plot_fit(x, data, pdf, nom, hist, label, outbase, n_float, norm, n_eff,
     chi2_ndf = frame.chiSquare("fit", "dat", n_float)
 
     frame.SetTitle(f";;Events / {hist.GetBinWidth(1):.2f} GeV")
-    # Absolute fonts on both pads, with the same y title offset.
     style._style_ratio_axis(frame.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
-    frame.GetXaxis().SetLabelSize(0)      # shared axis: labels on lower pad
+    frame.GetXaxis().SetLabelSize(0)
     frame.GetXaxis().SetTitleSize(0)
-    frame.SetMaximum(1.1 * frame.GetMaximum())   # headroom
+    frame.SetMaximum(1.1 * frame.GetMaximum())
 
     ratio = _make_ratio(hist, pdf, x, norm)
     style._style_lower_marker(ratio)
@@ -272,28 +244,19 @@ def plot_fit(x, data, pdf, nom, hist, label, outbase, n_float, norm, n_eff,
     return chi2_ndf
 
 
-# ---------------------------------------------------------------------------
-# the fit
-# ---------------------------------------------------------------------------
-
 def range_bins(hist, lo=config.XLOW, hi=config.XHIGH):
-    """First and last bin strictly inside [lo, hi) (FindBin(hi) is the bin
-    starting at hi, outside the window)."""
+    """First and last bin inside [lo, hi)"""
     return hist.FindBin(lo + 1e-6), hist.FindBin(hi - 1e-6)
 
 
 def range_integral(hist, lo=config.XLOW, hi=config.XHIGH):
-    """Integral strictly inside [lo, hi), whatever the histogram range."""
     b_lo, b_hi = range_bins(hist, lo, hi)
     return hist.Integral(b_lo, b_hi)
 
 
 def effective_entries(hist, lo=config.XLOW, hi=config.XHIGH):
-    """N_eff = (sum content)^2 / sum(error^2), inside the fit window.
-
-    From the bin errors: TH1::GetEffectiveEntries() is meaningless for a
-    histogram filled with SetBinContent (e.g. RooAbsData::createHistogram).
-    """
+    """(sum content)^2 / sum(error^2) in the window. Not GetEffectiveEntries():
+    meaningless for histograms filled with SetBinContent."""
     b_lo, b_hi = range_bins(hist, lo, hi)
     s = sum(hist.GetBinContent(i) for i in range(b_lo, b_hi + 1))
     s2 = sum(hist.GetBinError(i) ** 2 for i in range(b_lo, b_hi + 1))
@@ -301,15 +264,13 @@ def effective_entries(hist, lo=config.XLOW, hi=config.XHIGH):
 
 
 def fit_shape(x, hist, tag, fixed=None):
-    """Two-pass Minuit2 fit of make_signal_pdf to hist, the parameters in
-    `fixed` ({name: value}) held constant. Returns (data, pdf, bundle,
-    result)."""
+    """Two-pass fit of make_signal_pdf to hist, `fixed` ({name: value}) held
+    constant. Returns (data, pdf, bundle, result)."""
     data = ROOT.RooDataHist(f"datahist_{tag}", "data", ROOT.RooArgList(x), hist)
     pdf, bundle = make_signal_pdf(x, tag)
     nom, nuis = bundle["nom"], bundle["nuis"]
 
-    # Nuisances pinned at nominal: they are exactly degenerate with
-    # cb_mu / cb_sigma, a flat direction for the fit.
+    # nuisances fixed: exactly degenerate with cb_mu / cb_sigma
     for v in nuis.values():
         v.setVal(0.0)
         v.setConstant(True)
@@ -322,22 +283,19 @@ def fit_shape(x, hist, tag, fixed=None):
         ROOT.RooFit.Strategy(2),
         ROOT.RooFit.Save(True),
         ROOT.RooFit.Range("full"),
-        # weighted BINNED data: SumW2Error (AsymptoticError is for unbinned)
         ROOT.RooFit.SumW2Error(True),
         ROOT.RooFit.PrintLevel(-1),
     ]
-    pdf.fitTo(data, *fitopts)                # first pass
-    return data, pdf, bundle, pdf.fitTo(data, *fitopts)   # refit
+    pdf.fitTo(data, *fitopts)
+    return data, pdf, bundle, pdf.fitTo(data, *fitopts)
 
 
 def fit_one(x, hist, tag, title, plotdir, freeze=True, year=None,
             save_pdf=False, yield_info=None):
-    """Fit one histogram. Returns (pdf, bundle, norm_var, record) or None.
+    """Fit one histogram: (pdf, bundle, norm_var, record) or None.
 
-    `yield_info` (from sigFit.run_category) carries the signal yield extrapolated
-    to the full year; it replaces the MC integral in the norm and the JSON,
-    and the plot draws the template scaled to it.
-    """
+    yield_info (sigFit.run_category): the full-year yield, used for the norm,
+    the JSON and the plot instead of the MC integral."""
     norm = range_integral(hist)
     n_eff = effective_entries(hist)
     if norm <= 0:
@@ -390,7 +348,7 @@ def fit_one(x, hist, tag, title, plotdir, freeze=True, year=None,
             **bundle["cfg"],
         },
         "normalization": {
-            "integral": sig_yield,          # the datacard rate
+            "integral": sig_yield,  # the datacard rate
             "effective_entries": n_eff,
             **({"mc_integral": norm, "extrapolation": yield_info}
                if yield_info is not None else {}),
@@ -412,9 +370,9 @@ def fit_one(x, hist, tag, title, plotdir, freeze=True, year=None,
     norm_var.setConstant(True)
 
     if freeze:
-        for v in nom.values():          # shape from MC is now fixed ...
+        for v in nom.values():  # shape fixed
             v.setConstant(True)
-        for v in nuis.values():         # ... nuisances released for Combine
+        for v in nuis.values():  # nuisances free for Combine
             v.setConstant(False)
 
     return pdf, bundle, norm_var, record

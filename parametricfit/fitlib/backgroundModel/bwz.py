@@ -1,43 +1,16 @@
-"""
-bwz.py -- the Breit-Wigner Z families of the Run 2 H->mumu analysis note
-(Sec. 5.3.1, eqs. 5.1-5.4 as written there, not as flashggFinalFit's
-PdfModelBuilder). Every parameter floats; mZ and GammaZ are fixed (dyCore):
+"""The Breit-Wigner Z families of the Run 2 note (Sec. 5.3.1), mZ and GZ fixed.
 
-    BWZ(m)            = GZ e^(a m) / ((m - mZ)^2 + (GZ/2)^2)            (5.4)
-    BWZ x Bern_n(m)   = BWZ(m) * Bern_n(m)                             (5.1)
-    BWZGamma(m)       = f GZ e^(a m) / ((m - mZ)^2 + (GZ/2)^2)
-                        + (1 - f) e^(a m) / m^2                        (5.2)
-    BWZRedux(m)       = GZ e^(a t + b t^2) / ((m - mZ)^c + (GZ/2)^c)   (5.3)
-                        t = (m - m0) / h, m0 and h the window's centre
-                        and half-width (130, 20 GeV): t in [-1, 1]
+    bwz        GZ e^(a m) / ((m - mZ)^2 + (GZ/2)^2)                    (5.4)
+    bwzbern<n> bwz * Bern_n(m)                                         (5.1)
+    bwzgamma   f * bwz + (1 - f) e^(a m) / m^2                         (5.2)
+    bwzredux3  GZ e^(a t + b t^2) / ((m - mZ)^c + (GZ/2)^c)            (5.3)
+    bwzredux2  the same with b = 0
+    bwzredux1  the same with b = 0, c = 2
 
-BWZRedux is nested in three orders (RooModZPdf's forms), sharing a, b, c:
-
-    bwzredux1   GZ e^(a t)         / ((m - mZ)^2 + (GZ/2)^2)    (a)
-    bwzredux2   GZ e^(a t)         / ((m - mZ)^c + (GZ/2)^c)    (a, c)
-    bwzredux3   GZ e^(a t + b t^2) / ((m - mZ)^c + (GZ/2)^c)    (a, b, c)
-
-each the next at c = 2 or b = 0 (their start values), so bkgFit.py's start
-at the order below reproduces it exactly.
-
-Bern_n is the Bernstein polynomial of order n on the window mapped onto
-[0, 1], written out (not RooBernstein, so the mapping never depends on the
-fit range), with c_0 = 1 and c_k = p_k^2 so it is never negative
-(BERN_RANGE). BWZ is Bern_0, so BWZ and BWZ x Bern_n are one family:
-
-    family    members                        free parameters
-    bwzbern   bwz, bwzbern1 ... bwzbern4     a, Bernstein c1..cn   (1 + n)
-    bwzgamma  bwzgamma                       a, f                  (2)
-    bwzredux  bwzredux1 ... bwzredux3        a; a, c; a, b, c      (1-3)
-
-The exponentials are in m, as the note's, except BWZRedux: e^(a m + b m^2)
-has a and b almost fully correlated and on scales 1e4 apart, so Minuit
-forces its covariance positive-definite (status 1) on every fit. In t it
-is the same family and minimum, and toy fits get an accurate covariance
-~70% of the time. In the window m > mZ, so (m - mZ)^c is real for any c.
-
-Formula strings in standard RooFit classes only, so the same functions
-work in conda, in the Combine container and in Combine.
+t is the mass mapped onto [-1, 1]: in m, a and b are almost fully correlated
+and Minuit's covariance fails. Bern_n is written out on the window mapped onto
+[0, 1], c_0 = 1, c_k = p_k^2 >= 0. All are formula strings in standard RooFit
+classes, so they work in conda and in Combine.
 """
 
 import functools
@@ -47,25 +20,18 @@ from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
 from .dyCore import GZ, MZ
 
-MAX_ORDER = 4               # bwzbern1-4
-REDUX_ORDERS = (1, 2, 3)    # bwzredux1-3: (a), (a, c), (a, b, c)
+MAX_ORDER = 4
+REDUX_ORDERS = (1, 2, 3)
 
-# start value, range and first Minuit step of every parameter. The steps
-# matter: a multiplies m ~ 130 GeV, so Minuit's default first step (a
-# tenth of the range) would move the exponent by 6.
-A_INIT, A_RANGE, A_STEP = 0.0, (-0.5, 0.5), 1e-3      # e^(a m), per GeV
-F_INIT, F_RANGE, F_STEP = 0.1, (0.0, 1.0), 0.02       # BWZGamma: BW fraction
-C_INIT, C_RANGE, C_STEP = 2.0, (0.5, 5.0), 0.05       # BWZRedux: BW exponent
-# BWZRedux's exponent a t + b t^2, t in [-1, 1]. The note's form in m with
-# a +/- 0.5 per GeV and b +/- 2e-3 per GeV^2 is about a +/- 10, b +/- 0.8
+# start, range and first Minuit step; the default step moves the exponent by 6
+A_INIT, A_RANGE, A_STEP = 0.0, (-0.5, 0.5), 1e-3  # per GeV
+F_INIT, F_RANGE, F_STEP = 0.1, (0.0, 1.0), 0.02  # BW fraction
+C_INIT, C_RANGE, C_STEP = 2.0, (0.5, 5.0), 0.05  # BW exponent
+# BWZRedux's exponent, in t
 RA_INIT, RA_RANGE, RA_STEP = 0.0, (-20.0, 20.0), 0.02
 RB_INIT, RB_RANGE, RB_STEP = 0.0, (-10.0, 10.0), 0.02
-# Bernstein parameters of every family (bern, BWZ / FEWZ / Landau x Bern):
-# c_k = p_k^2, so the polynomial is >= 0 on the window (as flashgg's
-# PdfModelBuilder::getBernstein); signed c_k let toy fits drive the
-# background negative under the peak, and Minuit then fails. p_k in [-5, 5]
-# is c_k in [0, 25]; p_k = 1 starts flat, away from p_k = 0 where
-# dc_k/dp_k = 0.
+# Bernstein p_k of every family. Squared, since signed coefficients let toy
+# fits drive the background negative; start at 1, away from dc_k/dp_k = 0.
 BERN_INIT, BERN_RANGE, BERN_STEP = 1.0, (-5.0, 5.0), 0.05
 
 NPAR = {"bwz": 1,
@@ -81,7 +47,7 @@ _GZ, _MZ, _HALF = repr(GZ), repr(MZ), repr(GZ / 2.0)
 
 
 def _bw(m, expo, c=None):
-    """GZ e^(expo) / ((m - mZ)^c + (GZ/2)^c); c = None is the square."""
+    """GZ e^(expo) / ((m - mZ)^c + (GZ/2)^c), c = 2 by default"""
     if c is None:
         den = f"(({m}-{_MZ})*({m}-{_MZ})+{_HALF}*{_HALF})"
     else:
@@ -90,9 +56,7 @@ def _bw(m, expo, c=None):
 
 
 def bernstein(u, coefs):
-    """sum_k coefs[k]^2 C(n,k) u^k (1-u)^(n-k), n = len(coefs) - 1: every
-    coefficient squared (BERN_RANGE), so the sum is >= 0 for u in [0, 1].
-    coefs are formula terms ("1.0", "@2")."""
+    """sum_k coefs[k]^2 C(n,k) u^k (1-u)^(n-k); coefs are formula terms"""
     n = len(coefs) - 1
     terms = []
     for k, ck in enumerate(coefs):
@@ -103,8 +67,7 @@ def bernstein(u, coefs):
 
 
 def elevate(c):
-    """Bernstein coefficients c_0..c_n -> the n+2 of the same polynomial at
-    degree n+1: c'_k = k/(n+1) c_(k-1) + (1 - k/(n+1)) c_k."""
+    """Coefficients of the same Bernstein polynomial at one degree higher"""
     n = len(c) - 1
     c = list(c) + [0.0]
     out = [c[0]]
@@ -115,22 +78,20 @@ def elevate(c):
 
 
 def window_u(x):
-    """x's window mapped onto [0, 1], as a formula term in @0."""
+    """The window mapped onto [0, 1], as a formula term"""
     lo, hi = x.getMin(), x.getMax()
     return f"((@0-{lo!r})/{hi - lo!r})"
 
 
 def add_var(params, tag, key, init, rng, step):
-    """RooRealVar <key>_<tag>, stored as params[key]."""
     params[key] = v = RooRealVar(f"{key}_{tag}", key, init, *rng)
-    v.setError(step)        # Minuit's first step
+    v.setError(step)  # first Minuit step
     return v
 
 
 def bern_products(tag, name, shape, base, bern, u):
-    """{<name>n: shape x Bern_n} for n = 1..len(bern), as RooGenericPdfs
-    <name>n_<tag>. base: the formula's leading arguments (x first, as @0,
-    then any of `shape`'s parameters); bern: c1, c2, ... after them."""
+    """{<name>n: shape x Bern_n}, n = 1..len(bern). base: the arguments of
+    `shape`, x first."""
     pdfs = {}
     for n in range(1, len(bern) + 1):
         args = RooArgList()
@@ -144,15 +105,11 @@ def bern_products(tag, name, shape, base, bern, u):
 
 
 def create_pdfs(x, tag):
-    """Every bwz / bwzbern / bwzgamma / bwzredux candidate in x.
-
-    Returns (pdfs, params), keyed like PDFDefinitions.create_bkg_pdfs.
-    """
+    """(pdfs, params) of every member in x"""
     lo, hi = x.getMin(), x.getMax()
     params, pdfs = {}, {}
     var = functools.partial(add_var, params, tag)
 
-    # ---- BWZ (5.4) and BWZ x Bern_n (5.1) ------------------------------
     a = var("bwzbern_a", A_INIT, A_RANGE, A_STEP)
     bern = [var(f"bwzbern_c{k}", BERN_INIT, BERN_RANGE, BERN_STEP)
             for k in range(1, MAX_ORDER + 1)]
@@ -161,7 +118,6 @@ def create_pdfs(x, tag):
     pdfs.update(bern_products(tag, "bwzbern", _bw("@0", "@1*@0"),
                               [x, a], bern, window_u(x)))
 
-    # ---- BWZGamma (5.2) ------------------------------------------------
     a = var("bwzgamma_a", A_INIT, A_RANGE, A_STEP)
     f = var("bwzgamma_f", F_INIT, F_RANGE, F_STEP)
     pdfs["bwzgamma"] = RooGenericPdf(
@@ -169,7 +125,6 @@ def create_pdfs(x, tag):
         f"(@2*{_bw('@0', '@1*@0')}+(1-@2)*exp(@1*@0)/(@0*@0))",
         RooArgList(x, a, f))
 
-    # ---- BWZRedux (5.3), orders 1-3, sharing a, b, c --------------------
     a = var("bwzredux_a", RA_INIT, RA_RANGE, RA_STEP)
     b = var("bwzredux_b", RB_INIT, RB_RANGE, RB_STEP)
     c = var("bwzredux_c", C_INIT, C_RANGE, C_STEP)

@@ -1,44 +1,18 @@
-"""
-dyCoreCompare.py -- compare Drell-Yan m_mumu shape predictions with the
-FEWZ spline the fit uses now (fitlib/backgroundModel/fewz.py).
-
-    key        label             source
-    fewz_cur   FEWZ (current)    fitlib/backgroundModel/fewz_spline.root
-    fewz_new   FEWZ (new)        fitlib/fewz_smooth.csv
-    dyturbo    DYTurbo           fitlib/dyturbo_smooth.csv
-
---csv-dir reads the two CSVs from elsewhere. The CSVs (columns mass, sigma,
-0.01 GeV apart) become
-TSpline3s with knots every KNOT_STEP GeV, like the current file; that
-reproduces the CSV to < 1e-5 in the fit window. The curves and fits use
-only the SHAPE, each normalised over the window; DYcore_shapes.png also
-labels each integral over the window relative to the current FEWZ (only
-the current file states its units, pb/GeV) and the k of a fit of m^-k.
-
-Plots, in --plotdir:
-
-  DYcore_shapes.png          the three shapes, normalised to 1 over the
-                             window, and their ratio to FEWZ (current);
-                             needs no MC, so runs anywhere
-
-and per BDT bin, with the DY MC (as mcCoreFit.py, unless --shapes-only):
-
-  DYcore_raw_<tag>.png       MC with each shape normalised to it, not
-                             fitted; below, shape / MC with the MC stat.
-                             band. chi2 against the MC, ndf = bins - 1
-  DYcore_bern<n>_<tag>.png   each shape x Bern_n fitted to the MC (as
-                             fewzbern<n>, the order of --order), pulls
-                             below, as the mc_core plots
-  DYcore_<tag>.json          the chi2 / p values and fitted coefficients
-
-The chi2 is fitlib/gof.py's, through mcCoreFit.gof_vs_mc: bins merged to
-~9 effective MC entries each.
-
-Usage, from parametricfit/ (conda, ROOT >= 6.28):
+"""Compare Drell-Yan m_mumu shapes with the FEWZ spline the fit uses. In conda.
 
     python dyCoreCompare.py --shapes-only --plotdir ../../DY_core/plots
-    python dyCoreCompare.py -c VBFcat -b bdt0 bdt1 bdt2 bdt3 -y Run3
     python dyCoreCompare.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
+
+    fewz_cur   backgroundModel/fewz_spline.root
+    fewz_new   fewz_smooth.csv      (mass, sigma), in fitlib/ or --csv-dir
+    dyturbo    dyturbo_smooth.csv
+
+Writes in --plotdir:
+
+    DYcore_shapes.png          the shapes and their ratio to fewz_cur (no MC)
+    DYcore_raw_<tag>.png       the DY MC with each shape, not fitted
+    DYcore_bern<n>_<tag>.png   each shape x Bern_n fitted to the MC (--order)
+    DYcore_<tag>.json          chi2, p-values and coefficients
 """
 
 import argparse
@@ -55,11 +29,11 @@ from fitlib.backgroundModel import fewz
 from fitlib.backgroundModel.bwz import (BERN_INIT, BERN_RANGE, BERN_STEP,
                                         bernstein)
 
-DEFAULT_CSV_DIR = os.path.dirname(os.path.abspath(config.__file__))  # fitlib/
+DEFAULT_CSV_DIR = os.path.dirname(os.path.abspath(config.__file__))
 CSV_FILES = {"fewz_new": "fewz_smooth.csv", "dyturbo": "dyturbo_smooth.csv"}
-KNOT_STEP = 0.25               # GeV between spline knots, as fewz_spline
+KNOT_STEP = 0.25  # GeV between spline knots
 
-# key -> (legend label, colour); the order is the drawing order
+# key -> (legend label, colour), in drawing order
 PREDICTIONS = {
     "fewz_cur": ("FEWZ (current)", (0, 0, 0)),
     "fewz_new": ("FEWZ (new)", (42, 120, 214)),
@@ -67,7 +41,7 @@ PREDICTIONS = {
 }
 REFERENCE = "fewz_cur"
 
-SHAPE_STEP = 0.05              # GeV, for the drawn curves
+SHAPE_STEP = 0.05  # GeV, for the drawn curves
 RATIO_RANGE = (0.82, 1.12)
 PRINT_MASSES = (110, 115, 120, 125, 130, 135, 140, 145, 150)
 
@@ -84,10 +58,8 @@ def line_style(key):
     return 2 if key == REFERENCE else 1
 
 
-# --------------------------------------------------------------- the shapes
-
 def csv_spline(path, name):
-    """TSpline3 through the CSV rows on the KNOT_STEP grid."""
+    """TSpline3 through the CSV's points on the KNOT_STEP grid"""
     d = np.loadtxt(path, delimiter=",", skiprows=1)
     m, y = d[:, 0], d[:, 1]
     on_grid = np.abs(m / KNOT_STEP - np.round(m / KNOT_STEP)) < 1e-6
@@ -99,7 +71,6 @@ def csv_spline(path, name):
 
 
 def load_predictions(csv_dir):
-    """{key: TSpline3}, the current FEWZ first."""
     f = ROOT.TFile.Open(fewz.FEWZ_FILE)
     sp = f.Get(fewz.SPLINE).Clone(REFERENCE)
     f.Close()
@@ -114,7 +85,7 @@ def load_predictions(csv_dir):
 
 
 def density(sp, m):
-    """sp normalised to 1 over the window, at the masses m."""
+    """sp normalised over the window, at the masses m"""
     step = (config.XHIGH - config.XLOW) / 8000
     grid = config.XLOW + (np.arange(8000) + 0.5) * step
     norm = step * sum(sp.Eval(v) for v in grid)
@@ -122,9 +93,8 @@ def density(sp, m):
 
 
 def shape_stats(sp):
-    """(integral over the window in the file's own units, k of a fit of
-    m^-k, exponential slope in %/GeV); the fits are straight lines in
-    ln(sigma) against ln(m) and m."""
+    """(integral over the window, k of a fit of m^-k, exponential slope in
+    %/GeV)"""
     step = (config.XHIGH - config.XLOW) / 8000
     grid = config.XLOW + (np.arange(8000) + 0.5) * step
     y = np.array([sp.Eval(v) for v in grid])
@@ -134,7 +104,6 @@ def shape_stats(sp):
 
 
 def plot_shapes(splines, outbase, pdf_too):
-    """The normalised shapes and their ratio to the current FEWZ."""
     m = np.arange(config.XLOW, config.XHIGH + 1e-9, SHAPE_STEP)
     dens = {k: density(sp, m) for k, sp in splines.items()}
 
@@ -184,7 +153,7 @@ def plot_shapes(splines, outbase, pdf_too):
     style._style_ratio_axis(mg.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
     mg.GetYaxis().SetTitleOffset(1.45)
     leg.Draw()
-    style.cms_label(pad1, None, warn=False)       # theory only: no lumi
+    style.cms_label(pad1, None, warn=False)  # theory: no lumi
     style.text_lines(["Drell-Yan m_{#mu#mu} shape",
                       f"normalised in {config.XLOW:g}-{config.XHIGH:g} GeV",
                       f"ratio to {label(REFERENCE)}"],
@@ -209,13 +178,8 @@ def plot_shapes(splines, outbase, pdf_too):
     del keep, guides
 
 
-# ------------------------------------------------------------ against the MC
-
 def make_pdfs(x, key, sp, order, tag):
-    """(raw pdf, fitted pdf, its free coefficients) for one prediction.
-
-    raw: the spline alone, no free parameter. fitted: spline x Bern_order,
-    built as backgroundModel/fewz.py builds fewzbern<order>."""
+    """(spline alone, spline x Bern_order, its free coefficients)"""
     lo, hi = x.getMin(), x.getMax()
     core = fewz.spline_to_expr(sp, lo, hi)
     raw = fewz.precise_integration(ROOT.RooGenericPdf(
@@ -238,8 +202,7 @@ def make_pdfs(x, key, sp, order, tag):
 
 
 def plot_raw(x, h, splines, raw_gof, lines, year, outbase, pdf_too):
-    """MC with each shape normalised to it (not fitted); shape / MC below,
-    with the MC stat. uncertainty as a band around 1."""
+    """MC with each shape normalised to it; shape / MC below"""
     name = os.path.basename(outbase)
     c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{name}")
     fr, leg, mc, band = mcCoreFit.mc_frame(x, h, name, 2 + len(splines))

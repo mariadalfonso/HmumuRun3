@@ -1,15 +1,11 @@
-"""The background models, one module per group of families. The list of all
-of them (members, orders, labels) is fitlib/pdfDefinitions.py, whose
-create_bkg_pdf builds any one by name.
+"""The background models. The list of all members, orders and labels is in
+fitlib/pdfDefinitions.py; its create_bkg_pdf builds any one by name.
 
   empirical  Bernstein, exponential and power-law sums, exp/pow + constant,
              Landau x Bernstein (Run 2 note eqs. 5.6-5.11)
-  bwz        the Breit-Wigner Z families (eqs. 5.1-5.4), and the Bernstein
-             helpers the others use
-  fewz       FEWZ spline x Bernstein (eq. 5.5); fewz_spline.root
-  dyCore     dyexp, dypow: the LO Drell-Yan core (bkgFit.py --extra-models)
-  mcCore     mcexp, mcpow, mcdy: cores fitted to the background MC
-             (mcCoreFit.py, then bkgFit.py --extra-models)
-  corePdf    the Run 2 core-PDF (Sec. 6.4.2): a core shared by the bins x a
-             Bernstein shape modifier per bin (corePdfFit.py)
+  bwz        Breit-Wigner Z families (5.1-5.4), shared Bernstein helpers
+  fewz       FEWZ spline x Bernstein (5.5)
+  dyCore     dyexp, dypow: LO Drell-Yan core (--extra-models)
+  mcCore     mcexp, mcpow, mcdy: cores fitted to MC (--extra-models)
+  corePdf    Run 2 core-PDF (Sec. 6.4.2), corePdfFit.py
 """

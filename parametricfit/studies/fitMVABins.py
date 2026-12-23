@@ -1,20 +1,12 @@
-"""
-fitMVABins.py -- fit the signal mass shape in bins of the MVA score.
+"""Signal DSCB fits in bins of the MVA score, and how mu, sigma, the yield and
+N_eff change with it.
 
-Splits signal MC into bins of `discrMVA` (default 10 bins of width 0.1),
-fits sigFit's double-sided Crystal Ball in each (same per-bin plots), and
-summarises how mu, sigma, the yield and N_eff evolve with the score.
-
-The MVA uses kinematics that correlate with the mass resolution (muon eta,
-pT, FSR), so sigma is not expected to be constant across bins. The top bins
-are thin: six free CB parameters need a few thousand effective entries, so
-watch N_eff and the "at bound" flags, and use --fix-tails when they fail.
-
-Usage
------
     python -m studies.fitMVABins -c ggHcat -y 2024 -s ggH
     python -m studies.fitMVABins -c ggHcat -y 2024 -s ggH --fix-tails
     python -m studies.fitMVABins -c VBFcat -y Run3 -s qqH --edges 0 0.3 0.6 0.8 1.0
+
+The top bins are thin: watch N_eff and the "at bound" flags, and use --fix-tails
+when they fail.
 """
 
 import argparse
@@ -24,8 +16,7 @@ import ROOT
 
 from fitlib import config, prepareFits, signal, style
 
-# A list label is taken as the annotation lines themselves (an MVA bin would
-# not fit on one line); installed at import, before any plot_fit call.
+# a list label is used as the annotation lines
 _sf_header_lines = style.header_lines
 
 
@@ -40,27 +31,19 @@ style.header_lines = _header_lines
 
 TAIL_PARAMS = ("alphaL", "nL", "alphaR", "nR")
 
-# Pull overlay y range and canvas: ~400 points per slice across 40 GeV get
-# a wider canvas (axis text is in pixels, so nothing stretches), with the
-# legend outside the frame in the right margin.
+# wide, with the legend in the right margin
 PULL_OVERLAY_MAX = 8.0
 PULL_CANVAS_W = 1000
 PULL_RIGHT_MARGIN = 0.16
 
 
 def _keys(edges):
-    """The bin keys "lo_hi" of the MVA edges."""
     return [f"{edges[i]:.2f}_{edges[i + 1]:.2f}" for i in range(len(edges) - 1)]
 
 
-# ---------------------------------------------------------------------------
-# input
-# ---------------------------------------------------------------------------
-
 def mva_histo(files, lo, hi, mvavar, nbins, name, last=False):
-    """Weighted mass histogram for one MVA slice, [lo, hi), or [lo, hi] for
-    the last bin: XGBoost's binary:logistic output can saturate to 1.0 in
-    float32."""
+    """Weighted mass histogram for [lo, hi), or [lo, hi] for the last bin (the
+    score can saturate to 1.0)"""
     upper = "<=" if last else "<"
     df = ROOT.RDataFrame("events", files)
     df = (df.Filter("mc >= 10 && mc <= 15", "signal MC")
@@ -73,14 +56,9 @@ def mva_histo(files, lo, hi, mvavar, nbins, name, last=False):
     return h
 
 
-# ---------------------------------------------------------------------------
-# the fit
-# ---------------------------------------------------------------------------
-
 def fit_bin(x, hist, tag, label, plotdir, year, save_pdf, fixed_tails=None):
-    """Fit one MVA slice as signal.fit_one does, optionally with the tail
-    parameters held at the inclusive values. Returns (record, ROOT objects),
-    or (None, None) for an empty slice."""
+    """signal.fit_one for one slice, optionally with fixed tails. Returns
+    (record, ROOT objects), or (None, None) if empty."""
     norm = signal.range_integral(hist)
     n_eff = signal.effective_entries(hist)
     if norm <= 0:
@@ -122,15 +100,10 @@ def fit_bin(x, hist, tag, label, plotdir, year, save_pdf, fixed_tails=None):
         "params_at_bound": parked,
         "ok": ok,
     }
-    # ROOT objects apart from the JSON record, and kept alive
     objects = {"pdf": pdf, "bundle": bundle, "hist": hist,
                "norm": norm, "data": data, "result": result}
     return record, objects
 
-
-# ---------------------------------------------------------------------------
-# summary plots
-# ---------------------------------------------------------------------------
 
 def _trend_graph(centres, widths, vals, errs):
     from array import array
@@ -142,8 +115,7 @@ def _trend_graph(centres, widths, vals, errs):
 
 
 def _bin_colors(n):
-    """n colours along an ordered palette, so the legend reads as a
-    progression in MVA score."""
+    """n colours along an ordered palette"""
     ROOT.gStyle.SetPalette(ROOT.kRainBow)
     ncol = ROOT.TColor.GetNumberOfColors()
     return [ROOT.TColor.GetColorPalette(int(i * (ncol - 1) / max(n - 1, 1)))
@@ -151,8 +123,7 @@ def _bin_colors(n):
 
 
 def overlay_models(x, objs, results, edges, label, outbase, year, save_pdf):
-    """All fitted CB shapes on one canvas, each at unit area: the question is
-    the shape, and the yields differ by orders of magnitude."""
+    """All fitted shapes at unit area"""
     keys = [k for k in _keys(edges) if objs.get(k)]
     if not keys:
         print("no fits to overlay")
@@ -195,8 +166,7 @@ def overlay_models(x, objs, results, edges, label, outbase, year, save_pdf):
 
 
 def _native_pulls(x, objs, k):
-    """(centres, pulls) at native binning. An empty bin has zero error and
-    an undefined pull: skipped, as zero would read as perfect agreement."""
+    """(centres, pulls), without empty bins (pull undefined)"""
     hist, pdf, norm = objs[k]["hist"], objs[k]["pdf"], objs[k]["norm"]
     cs, ps = [], []
     for b, exp in signal.expected_counts(hist, pdf, x, norm):
@@ -210,9 +180,7 @@ def _native_pulls(x, objs, k):
 
 def overlay_pulls(x, objs, edges, label, outbase, year, save_pdf,
                   pull_max=None, draw_lines=False, width=None):
-    """Raw pull versus mass for every MVA bin, at native binning (independent
-    points, nothing smoothed), from the PDF evaluated per bin. Markers only
-    unless draw_lines."""
+    """Pull versus mass for every MVA bin, at native binning"""
     keys = [k for k in _keys(edges) if objs.get(k)]
     if not keys:
         return
@@ -254,7 +222,7 @@ def overlay_pulls(x, objs, edges, label, outbase, year, save_pdf,
                      right=PULL_RIGHT_MARGIN, ticks=True)
     frame.Draw()
 
-    # every pull has a unit error: one band instead of 4000 error bars
+    # one band instead of an error bar per point
     band = ROOT.TBox(config.XLOW, -1.0, config.XHIGH, 1.0)
     band.SetFillColorAlpha(ROOT.kGray + 1, 0.35)
     band.SetLineWidth(0)
@@ -289,10 +257,8 @@ def overlay_pulls(x, objs, edges, label, outbase, year, save_pdf,
 
 def pull_map(x, objs, edges, label, outbase, year, save_pdf,
              mrange=(115.0, 140.0), zmax=4.0):
-    """2D map of the pull: mass at native binning on x, MVA bin on y.
-    Vertical stripes: a mismatch common to every bin; patches in a few rows:
-    an MVA-dependent one. Restricted to `mrange`: outside it the thin slices
-    have empty bins, whose undefined pull would read as agreement."""
+    """Pull map, mass versus MVA bin. Vertical stripes: a mismatch common to
+    all bins. Outside `mrange` the thin slices have empty bins."""
     keys = [k for k in _keys(edges) if objs.get(k)]
     if not keys:
         return
@@ -324,10 +290,10 @@ def pull_map(x, objs, edges, label, outbase, year, save_pdf,
     h2.SetMinimum(-zmax)
     h2.SetMaximum(zmax)
     style.style_axes(h2)
-    h2.GetZaxis().SetLabelFont(43)      # absolute px, as _style_ratio_axis
+    h2.GetZaxis().SetLabelFont(43)  # pixels
     h2.GetZaxis().SetLabelSize(16)
 
-    # symmetric diverging palette: zero must read as neutral
+    # diverging: zero is neutral
     ROOT.gStyle.SetPalette(ROOT.kTemperatureMap)
 
     c = style.canvas("c_pullmap", right=0.16, ticks=True)
@@ -339,20 +305,16 @@ def pull_map(x, objs, edges, label, outbase, year, save_pdf,
     c.Update()
     style.save(c, f"{outbase}_pullmap", save_pdf)
     del c
-    ROOT.gStyle.SetPalette(ROOT.kBird)      # restore
+    ROOT.gStyle.SetPalette(ROOT.kBird)
 
 
 def oscillation_size(x, objs, edges, core=(120.0, 132.0)):
-    """The mismatch per MVA bin at native binning, over the `core` window
-    where every slice is populated. {key: {...}} with
+    """The mismatch per MVA bin over `core`:
 
-    rms_pull      sqrt(<p^2>); 1 for a correct model.
-    excess_pull   sqrt(<p^2> - 1). Not comparable across bins: a fixed
-                  fractional mismatch grows as sqrt(N_eff).
-    frac_rms      sqrt(<(r-1)^2> - <sigma^2/f^2>), the statistics-subtracted
-                  RMS of Template/Fit - 1: comparable across bins, the one
-                  for "which MVA bin is described worst".
-    """
+    rms_pull     sqrt(<p^2>), 1 for a correct model
+    excess_pull  sqrt(<p^2> - 1), grows with N_eff
+    frac_rms     RMS of Template/Fit - 1 without the statistical part:
+                 comparable across bins"""
     out = {}
     for k in _keys(edges):
         if not objs.get(k):
@@ -384,7 +346,6 @@ def oscillation_size(x, objs, edges, core=(120.0, 132.0)):
 
 
 def plot_oscillation(osc, edges, label, outbase, year, save_pdf):
-    """frac_rms and excess_pull versus MVA score."""
     keys = [k for k in _keys(edges) if k in osc]
     if not keys:
         return
@@ -419,7 +380,6 @@ def plot_oscillation(osc, edges, label, outbase, year, save_pdf):
 
 def plot_trends(results, edges, mvavar, label, outbase, year, save_pdf,
                 inclusive=None):
-    """sigma, mu, yield and N_eff versus MVA score."""
     keep = []
     centres, widths = [], []
     keys = []
@@ -459,7 +419,6 @@ def plot_trends(results, edges, mvavar, label, outbase, year, save_pdf,
         g.Draw("ap")
         keep.append(g)
 
-        # inclusive reference, where it makes sense
         if inclusive and name in ("sigma", "mu"):
             ref = inclusive["params"][name]["value"]
             line = ROOT.TLine(edges[0], ref, edges[-1], ref)
@@ -479,8 +438,6 @@ def plot_trends(results, edges, mvavar, label, outbase, year, save_pdf,
         style.save(c, f"{outbase}_vs_mva_{name}", save_pdf)
         del c
 
-
-# ---------------------------------------------------------------------------
 
 def main():
     ap = argparse.ArgumentParser(
@@ -533,7 +490,7 @@ def main():
         config.BINS_PER_GEV = args.bins_per_gev
 
     sig = args.sig or config.MC_LIST[args.category][0]
-    # round: 0.1*i gives 0.30000000000000004
+    # 0.1*i gives 0.30000000000000004
     edges = args.edges if args.edges else [round(0.1 * i, 10) for i in range(11)]
     edges = [round(e, 10) for e in edges]
     if len(edges) < 2:
@@ -553,7 +510,7 @@ def main():
 
     base_tag = f"{args.category}_{args.year}_{sig}"
 
-    # ---- inclusive fit: reference, and the tail source for --fix-tails ----
+    # reference, and the tails for --fix-tails
     print(f"\n--- inclusive ({edges[0]} <= {args.mvavar} < {edges[-1]}) ---")
     h_incl = mva_histo(files, edges[0], edges[-1], args.mvavar, nbins,
                        f"h_{base_tag}_incl", last=True)
@@ -575,7 +532,6 @@ def main():
         print("\nholding tails at the inclusive values: " +
               "  ".join(f"{k}={v:.3f}" for k, v in fixed_tails.items()))
 
-    # ---- per-bin fits ------------------------------------------------------
     results = {}
     for i in range(len(edges) - 1):
         lo, hi = edges[i], edges[i + 1]
@@ -592,7 +548,6 @@ def main():
              f"Signal: {sig_lab}"],
             catdir, args.year, args.pdf, fixed_tails)
 
-    # ---- trends and summary ----------------------------------------------
     trend_label = f"{cat_lab}, Signal: {sig_lab} ({args.year})"
     overlay_models(x, objs, results, edges, trend_label,
                    os.path.join(catdir, base_tag), args.year, args.pdf)
@@ -620,7 +575,6 @@ def main():
         "fix_tails": bool(args.fix_tails), "fixed_tails": fixed_tails,
         "inclusive": inclusive, "bins": results, "oscillation": osc})
 
-    # ---- table -----------------------------------------------------------
     print(f"\n{'bin':>14} {'yield':>10} {'N_eff':>10} {'mu':>9} "
           f"{'sigma':>8} {'chi2/ndf':>9} {'ok':>5}")
     tot = 0.0

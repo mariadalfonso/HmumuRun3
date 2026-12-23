@@ -1,45 +1,20 @@
-"""
-buildWorkspace.py -- from the fit JSONs to the Combine workspace, in one go.
+"""From the fit JSONs to the Combine workspace. Inside the Combine container,
+from parametricfit/ (run combine from here too: the cards' paths are relative).
 
     python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --wsdir WS_Run3
 
-Step 2 of the chain (README), inside the Combine container, after sigFit.py
-and bkgFit.py have run in conda:
+  1. fitlib/makeWorkspaces.py per bin: datacard_<tag>.txt and its workspace
+  2. combineCards.py, with more than one bin: datacard_<name>.txt
+  3. text2workspace.py: <name>.root, and the yields in Yields_<name>.json
 
-  1. fitlib/makeWorkspaces.py for each bin: the models and the card,
-     <wsdir>/datacard_<tag>.txt and <wsdir>/workspace_<tag>_workspace.root
-  2. combineCards.py over the bins (more than one bin only):
-     <wsdir>/datacard_<name>.txt
-  3. text2workspace.py: <wsdir>/<name>.root
+<name> is <category>_<bins>_<year>, e.g. ggHcat_bdt_Run3, or --name.
 
-then writes the yields of every bin to <wsdir>/Yields_<name>.json, prints them,
-and prints the combine commands for the expected limit and significance.
+--members families: every family's pick instead of the envelope, for
+biasStudy.py --mode single; files get _families. Orders come from
+fitlib/bkg_orders.json, else the F-test. --order FAMILY=N overrides both,
+--ftest ignores the file. A family that fails at that order is left out.
 
-<name> is <category>_<bins>_<year>, e.g. ggHcat_bdt_Run3 for bdt0 bdt1 bdt2
-(--name overrides); for one bin it is that bin's tag.
-
---members families builds a second set, for biasStudy.py --mode single:
-the multipdf holds every family's F-test pick in that bin (each passing
-the goodness of fit), and every file name gets _families
-(Bkg_<tag>_families_workspace.root, datacard_<tag>_families.txt,
-<name>_families.root); the envelope files are not touched. Each bin's
-orders come from fitlib/bkg_orders.json (the bias study's selection,
-recorded by python -m fitlib.bkgOrders --from-run <outdir>), a family it
-does not list at its F-test pick. --order FAMILY=N (alias --bern-order)
-fixes a family with several orders at N in every bin, over the file;
---ftest ignores the file, --orders-file points elsewhere. A bin where
-that order did not converge, fails the goodness of fit or has no pick of
-the family leaves the family out. Each bin's "orders :" line says where
-every order came from.
-
---members core builds the Run 2 core-PDF (corePdfFit.py's
-Bkg_<tag>_core_params.json) as *_core files. The bins share the core's
-parameters and ONE index, pdfindex_<cat>_core_<year>, which the combined
-card declares once (combineCards.py refuses a discrete nuisance shared
-across bins).
-
-Run from parametricfit/: the shapes paths in the cards are relative to
-it, so run combine from here too.
+--members core: the Run 2 core-PDF of corePdfFit.py; files get _core.
 """
 
 import argparse
@@ -56,7 +31,7 @@ from fitlib.backgroundModel import corePdf
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 MH = "125"
-# discrete profiling, as in biasStudy.py and the Combine documentation
+# discrete profiling, as in biasStudy.py
 COMBINE_OPTS = [
     "--cminDefaultMinimizerStrategy", "0",
     "--X-rtd", "MINIMIZER_freezeDisassociatedParams",
@@ -72,13 +47,11 @@ def in_container():
 
 
 def suffix(args):
-    """'' for the envelope, '_families' or '_core' for --members"""
     return mws.MEMBERS_SUFFIX[args.members]
 
 
 def chain_name(args):
-    """ggHcat_bdt_Run3 for bdt0 bdt1 bdt2, ggHcat_incl_2024 for one bin
-    (+ _families or _core with --members families or core)."""
+    """ggHcat_bdt_Run3 for several bins, the tag for one, plus suffix"""
     if args.name:
         return args.name + suffix(args)
     if len(args.bins) == 1:
@@ -95,12 +68,12 @@ def tags(args):
 
 
 def rel(path):
-    """path relative to parametricfit/, as the cards and combine see it"""
+    """path relative to parametricfit/"""
     return os.path.relpath(path, HERE)
 
 
 def shown(path):
-    """path relative to parametricfit/ if it is inside it, else as is"""
+    """rel(path) if inside parametricfit/, else as is"""
     r = os.path.relpath(path, HERE)
     return path if r.startswith("..") else r
 
@@ -112,12 +85,8 @@ def run(cmd, args, cwd=HERE, stdout=None):
     subprocess.run(cmd, cwd=cwd, stdout=stdout, check=True)
 
 
-# ---------------------------------------------------------------------------
-# steps
-# ---------------------------------------------------------------------------
-
 def cli_orders(args):
-    """{family: order} of --order, for every bin of -b."""
+    """{family: order} of --order"""
     try:
         return mws.parse_orders(args.order)
     except ValueError as exc:
@@ -125,8 +94,7 @@ def cli_orders(args):
 
 
 def check_order(fam, n, what):
-    """The member name of FAMILY at order n; stop, saying what gave it,
-    unless the family has several orders and n is one of them."""
+    """The member name of `fam` at order n; stops if there is none."""
     try:
         mws.parse_orders([f"{fam}={n}"])
     except ValueError as exc:
@@ -135,14 +103,11 @@ def check_order(fam, n, what):
 
 
 def use_orders_file(args):
-    """The orders file applies to --members families, unless --ftest."""
     return args.members == "families" and not args.ftest
 
 
 def bin_orders(args, tag, cli):
-    """{family: order} for one bin: the orders file's entry for the tag
-    (fitlib/bkgOrders.py), with --order's (cli) on top. A family in
-    neither keeps the bin's F-test pick."""
+    """{family: order} for one bin: the orders file, --order's (cli) on top"""
     filed = (bkgOrders.orders_for(tag, args.orders_file)
              if use_orders_file(args) else {})
     out = dict(filed)
@@ -178,22 +143,17 @@ def make_workspaces(args):
                   else {})
         opt = (["--order"] + [f"{f}={n}" for f, n in orders.items()]
                if orders else [])
-        # --wsdir goes into the card's shapes lines: relative to here
+        # --wsdir goes into the card's paths: relative to here
         run([sys.executable, "-m", "fitlib.makeWorkspaces", "-c", args.category,
              "-b", b, "-y", args.year, "--wsdir", rel(args.wsdir),
              "--members", args.members] + opt, args)
 
 
 def combine_cards(args):
-    """combineCards.py prefixes each shapes path with its card's directory,
-    so it runs next to the cards (bare file names, no prefix).
+    """Run combineCards.py next to the cards, so the paths get no prefix.
 
-    The core-PDF's bins share ONE discrete index, which combineCards.py
-    refuses ("Cannot currently correlate discrete nuisances across
-    categories"). So for --members core it merges copies of the bin cards
-    without their `<index> discrete` line, and the combined card declares
-    the index once. text2workspace then finds the same RooCategory in every
-    bin's workspace and merges it, as it does the core parameters."""
+    It refuses a discrete index shared across bins, as the core-PDF has: there
+    the bin cards are merged without that line, declared once afterwards."""
     card = os.path.join(args.wsdir, f"datacard_{chain_name(args)}.txt")
     cards = [f"datacard_{t}{suffix(args)}.txt" for t in tags(args)]
     shared = (corePdf.index_name(args.category, args.year)
@@ -222,7 +182,7 @@ def combine_cards(args):
         if shared:
             for dst in inputs:
                 os.remove(os.path.join(args.wsdir, dst))
-    # guard: a doubled prefix if combineCards ever adds the card directory
+    # guard against a doubled prefix
     ws = rel(args.wsdir)
     with open(card) as fh:
         text = fh.read()
@@ -240,13 +200,8 @@ def text2workspace(args):
          "-o", f"{ws}/{name}.root"], args)
 
 
-# ---------------------------------------------------------------------------
-# yields
-# ---------------------------------------------------------------------------
-
 def check_inputs(args):
-    """Every bin's fit outputs were made with the BDT cut in force now
-    (fitlib/bdtBins.py), before anything is built from them."""
+    """Stop unless every bin's fits used the BDT cuts in force."""
     for b, tag in zip(args.bins, tags(args)):
         names = [f"Signal_{tag}_params.json", f"Bkg_{tag}_params.json"]
         if args.members == "core":
@@ -283,8 +238,7 @@ def write_yields(args):
             brec = mws.read_json(bj)
             norm = brec["normalization"]
             entry["background"] = {
-                # blinded: the sideband count extrapolated over the window
-                # with the best envelope member
+                # extrapolated from the sideband
                 "total": norm["value"],
                 "sideband_count": norm["sideband_count"],
                 "best": brec["best"],
@@ -357,10 +311,6 @@ def print_next(args):
           f"-b {' '.join(args.bins)} -y {args.year} --carddir {ws} "
           f"--ntoys 1000 -j 10")
 
-
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
 
 def main():
     ap = argparse.ArgumentParser(

@@ -1,41 +1,18 @@
-"""
-bkgOrders.py -- the background-function orders selected for each bin, and
-the helper that records them from a bias-study run.
-
-fitlib/bkg_orders.json, tracked in git, one entry per tag
-(<cat>_<bin>_<year>):
-
-    "ggHcat_bdt1_Run3": {
-        "order":    {"exponential": 3, "fewzbern": 3, "power": 3, ...},
-        "chosen":   "exp3",             # the bias study's choice, or null
-        "evidence": "BIAS_bdt1_exp3",   # the run behind the selection
-        "carddir":  "WS_Run3_5bins_bdt1exp3",   # the cards it ran on
-        "note":     "...",              # optional
-        "updated":  "2026-12-02"
-    }
-
-"order" lists every family with more than one order that the run had, so
-the selection does not move if a later bkgFit.py changes an F-test pick.
-buildWorkspace.py --members families builds each bin with its entry's
-orders (a family the entry does not list keeps the bin's F-test pick);
---order on its command line overrides the file for that family, and
---ftest ignores the file. "chosen" is a record of the decision: nothing
-builds the limit cards from it yet.
-
-No ROOT here, so this runs anywhere (submit node, conda, the container):
+"""The background orders selected per bin (fitlib/bkg_orders.json, in git), and
+the command that records them from a bias-study run. No ROOT needed.
 
     python -m fitlib.bkgOrders                       # the table
     python -m fitlib.bkgOrders --from-run BIAS_bdt1_exp3 --chosen report
     python -m fitlib.bkgOrders --from-run BIAS_bdt3_order3 --chosen fewzbern3 \\
         --note "passes at 300 toys; 1000-toy check pending"
 
---from-run reads, for each bin the run has (or each of -b), the functions
-of its --mode single study (<run>/<tag>_single/meta.json) and the bin's
-F-test families from the cards the run used (Bkg_<tag>_params.json next
-to meta.json's card), and writes that bin's entry. --chosen NAME sets the
-choice, --chosen report takes the one the run's report made (null if no
-function passed); without --chosen the entry's choice is null. Commit the
-file with the decision.
+An entry (<cat>_<bin>_<year>) holds the order of every multi-order family of
+the run, the chosen function, the run (evidence) and its cards.
+buildWorkspace.py --members families uses the orders; a family not listed keeps
+its F-test pick.
+
+--chosen NAME sets the choice, --chosen report takes the report's; it is only
+a record: the limit cards do not use it.
 """
 
 import argparse
@@ -51,12 +28,11 @@ ORDERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 def read(path=ORDERS_FILE):
-    """{tag: entry} of the orders file, {} if there is none."""
+    """{tag: entry}, {} without the file"""
     return config.read_json(path) if os.path.isfile(path) else {}
 
 
 def write(entries, path=ORDERS_FILE):
-    """Write the whole file (sorted, so git diffs stay small)."""
     tmp = path + ".tmp"
     with open(tmp, "w") as fh:
         json.dump(entries, fh, indent=2, sort_keys=True)
@@ -65,7 +41,7 @@ def write(entries, path=ORDERS_FILE):
 
 
 def orders_for(tag, path=ORDERS_FILE):
-    """{family: order} of the tag's entry, {} if the file has none."""
+    """{family: order} of the tag, {} if not listed"""
     entry = read(path).get(tag) or {}
     return {fam: int(n) for fam, n in (entry.get("order") or {}).items()}
 
@@ -77,13 +53,12 @@ def split_member(name):
 
 
 def short_name(pdf_name, tag):
-    """bern3_ggHcat_incl_2024 -> bern3 (some members carry the tag without
-    the underscore, e.g. exp2ggHcat_incl_2024)."""
+    """bern3_ggHcat_incl_2024 -> bern3 (some lack the underscore)"""
     return pdf_name.replace(f"_{tag}", "").replace(tag, "")
 
 
 def run_tags(run, bins=None):
-    """[(tag, meta)] of the --mode single studies in a bias-study outdir"""
+    """[(tag, meta)] of the run's --mode single studies"""
     out = []
     for path in sorted(glob.glob(os.path.join(run, "*_single", "meta.json"))):
         meta = config.read_json(path)
@@ -95,8 +70,7 @@ def run_tags(run, bins=None):
 
 
 def report_choice(run, tag):
-    """(chosen, its max |Bias|, the matrix file) from the run's report;
-    (None, None, None) if it has not run."""
+    """(chosen, its max |Bias|, matrix file) of the run's report, or Nones"""
     found = sorted(glob.glob(os.path.join(run, f"{tag}_single",
                                           f"bias_{tag}_*_matrix.json")))
     if not found:
@@ -111,7 +85,7 @@ def report_choice(run, tag):
 
 
 def entry_from_run(run, tag, meta):
-    """The tag's entry (without the choice) from a --mode single run"""
+    """The tag's entry, without the choice"""
     if meta["mode"] != "single":
         raise SystemExit(f"{run}: {tag} is not a --mode single study")
     names = [short_name(n, tag) for n in meta["envelope"]]
@@ -120,14 +94,14 @@ def entry_from_run(run, tag, meta):
     if not os.path.isfile(bkg):
         raise SystemExit(f"{run}: no {bkg} (the cards the run used) to tell "
                          "the families of its functions")
-    # family of each member, by the stem of the bin's F-test picks
+    # family of each member, by the stem of the F-test picks
     picks = config.read_json(bkg)["family_choice"]
     fam_of_stem = {split_member(pick)[0]: fam for fam, pick in picks.items()}
     order = {}
     for nm in names:
         stem, n = split_member(nm)
         if n is None:
-            continue                    # one member only (bwzgamma, ...)
+            continue  # single-member family
         fam = fam_of_stem.get(stem)
         if fam is None:
             print(f"  !! {tag}: {nm} is not of a family with an F-test pick "
@@ -223,7 +197,7 @@ def main():
             entry["note"] = args.note
         elif old and old.get("note") and old.get("evidence") == \
                 entry["evidence"]:
-            entry["note"] = old["note"]     # same run: keep its note
+            entry["note"] = old["note"]  # same run: keep its note
         entry["updated"] = today
         print(f"{tag}: {describe(entry)}; chosen {entry['chosen'] or '-'}  "
               f"(from {entry['evidence']}, cards {entry['carddir']})")

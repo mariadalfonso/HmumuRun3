@@ -1,107 +1,36 @@
-"""
-biasStudy.py -- bias on r from the background model: the discrete-profiling
-envelope (default), each function on its own (--mode single, Run 2), or the
-Run 2 core-PDF (--mode core).
+"""Bias on r from the background model: toys from each function, fitted with the
+envelope (default), each function alone (--mode single) or the core-PDF (--mode
+core). Inside the Combine container, from parametricfit/, after
+buildWorkspace.py; --only report needs only ROOT.
 
-For each tag = "<cat>_<bin>_<year>" and each member i of the envelope
-(multipdf_<tag>_bkg in the card, indexed by pdfindex_<tag>):
-
-  1. generate toys from member i (pdfindex_<tag> frozen to i), r = r_inj
-  2. fit every toy with the full model, pdfindex_<tag> FLOATING, as the
-     limit does (discrete profiling)
-  3. Bias = (mu_fit - mu_inj) / sigma_mu, mu Combine's r and sigma_mu the
-     error on the side facing mu_inj (the upper one if the fit is low)
-
-The envelope is unbiased against member i if |median Bias| < 0.20
-(--threshold): the total error then grows by < 2% (flashggFinalFit uses
-0.14, < 1%). Every member must pass.
-
-Toys come from the pre-fit workspace: each member at its sideband fit, the
-background norm at its rateParam value, CMS_scale_m / CMS_res_m drawn from
-their constraints. No --toysFrequentist: it fits the full data first, the
-blinded 120-130 GeV region included.
-
---mode single: the Run 2 note's single-function study (Sec. 6.4.1)
-------------------------------------------------------------------
-The truths are every family's F-test pick (the buildWorkspace.py --members
-families cards), and each toy is fitted once per function, pdfindex FROZEN
-to it: a truth x fit matrix of Bias, the MEAN of the pulls (--metric). A
-function is usable if |Bias| < 0.20 against every truth; of the usable
-ones, the one with the highest expected significance (Asimov, background
-frozen to it, one -M Significance per function) is chosen. A truth's toys
-are generated once and fitted by every function. --fit-models restricts
-the fit functions (the note fitted with six, and used Landau x Bernstein
-only as a truth).
-
-With the index frozen, every fit also freezes the other members'
-parameters: Combine does that only while it profiles the index, and
-floating they are flat directions on which Minuit2 can abort a job.
-
-Each toy fit also gets a goodness of fit (fitlib/gof.py): Combine
-tracks the fit's floating parameters (--trackParameters), and the S+B
-expectation at the best fit is compared with the toy, a binned chi2 in
-1 GeV bins (gof.BIN_GEV), sparse ones merged as bkgFit.py does, over the
-full window, ndf = merged bins - (free
-parameters + r). Under the Bias matrix the report prints per cell the
-fraction of toys with p > 0.01 and their median p (biasDiagnose.py plots
-them): a low cell is one whose toys the fit cannot describe. The fits do
-it themselves; --only gof redoes it from the fit files.
-
---mode core: the Run 2 note's core-PDF test (Sec. 6.4.2)
---------------------------------------------------------
-The fit model is corePdfFit.py's core-PDF across all the bins of -b (the
-buildWorkspace.py --members core combined card), its shared index
-pdfindex_<cat>_core_<year> floating. The truths are the families every bin
-has, the SAME family in every bin, generated from the --members families
-combined card with each bin's pdfindex_<tag> frozen to that family's pick.
-As in the note, the signal is injected in one bin at a time and allowed
-only in that bin in the fit (multiSignalModel, the other bins' signal
-scaled to 0), then in all bins at once (--core-tests; default every bin,
-then all). The quoted Bias is the mean; the core-PDF passes if
-|Bias| < 0.20 for every test and truth.
-
-Step 6 of the chain, after buildWorkspace.py (README). Runs in the Combine
-container, from parametricfit/. --only report reads back the combine output
-and needs only ROOT, so it also runs in conda.
-
-Outputs, in <outdir>/<tag>/:
-    <tag>.root                       text2workspace of the datacard
-    meta.json                        envelope members, r range per r_inj
-    toys_gen<i>_<r>_s<seed>.root     GenerateOnly output
-    fit_gen<i>_<r>_s<seed>.root      MultiDimFit --algo singles output
-    logs/                            combine stdout/stderr per job
-    bias_<tag>_<r>.json              the pull summary per member
-and plots in <plotdir>/<cat>/bias_<tag>_<r>_{<member>,summary}.png.
-
---mode single writes to <outdir>/<tag>_single/ instead:
-    toys_gen<i>_<r>_s<seed>.root          as above, truth i
-    fit_gen<i>_fit<j>_<r>_s<seed>.root    those toys fitted with member j
-    gof_gen<i>_fit<j>_<r>_s<seed>.json    per toy, chi2, ndf, p of that fit
-    sig_fit<j>.root                       expected significance with j
-    bias_<tag>_<r>_matrix.json            the matrix, usable fits, choice
-and the plot <plotdir>/<cat>/bias_<tag>_<r>_matrix.png. With more than one
-bin, also <plotdir>/<cat>/bias_<cat>_<year>_<r>_single_bins.png, the
-note's Fig. 6.20 with a panel per truth: the Bias against the bin, a line
-per fit function, matched by family (the F-test order can differ from bin
-to bin).
-
---mode core writes to <outdir>/<name>_core/ (<name> = ggHcat_bdt_Run3):
-    core_<test>.root, families_<test>.root   text2workspace per test
-    toys_<test>_<family>_<r>_s<seed>.root    toys from that family
-    fit_<test>_<family>_<r>_s<seed>.root     fitted with the core-PDF
-    bias_<name>_core_<r>.json                the summary per test
-and the plot <plotdir>/<cat>/bias_<name>_core_<r>_summary.png.
-
-Usage (inside the Combine container, from parametricfit/)
------
     python biasStudy.py -c ggHcat -b incl -y 2024 --ntoys 1000 -j 8
-    python biasStudy.py -c ggHcat VBFcat -b bdt0 bdt1 -y Run3 --inject 0 1
     python biasStudy.py -c ggHcat -b incl -y 2024 --only report
-    python biasStudy.py -c ggHcat -b incl -y 2024 --dry-run
     python biasStudy.py --mode single -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 \
         --ntoys 2000 -j 10
     python biasStudy.py --mode core -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 \
         --ntoys 2000 -j 10
+
+Bias = (mu_fit - mu_inj) / sigma_mu, sigma_mu the error facing mu_inj. A model
+passes if |Bias| < 0.20 (--threshold) for every truth.
+
+envelope  the index floats, as in the limit. Median Bias. Toys are pre-fit:
+          --toysFrequentist would fit the blinded data.
+single    Run 2 note, Sec. 6.4.1, on the --members families cards: a truth x fit
+          matrix of the mean Bias. Of the functions that pass against every
+          truth, the one with the best expected significance is chosen.
+          Each toy fit also gets a chi2 p-value (fitlib/gof.py).
+core      Run 2 note, Sec. 6.4.2: toys from one family in every bin, signal in
+          one bin at a time and then in all (--core-tests).
+
+Outputs in <outdir>/<tag>/ (<tag>_single/, <name>_core/): meta.json, the
+workspace, logs/, and with <s> = <r>_s<seed>
+
+    toys_gen<i>_<s>.root, fit_gen<i>[_fit<j>]_<s>.root   toys, their fits
+    gof_gen<i>_fit<j>_<s>.json, sig_fit<j>.root          single only
+    bias_<tag>_<r>[_matrix].json                         the summary
+
+and plots <plotdir>/<cat>/bias_<tag>_<r>_*.png; with several bins also
+bias_<cat>_<year>_<r>_single_bins.png (the note's Fig. 6.20).
 """
 
 import argparse
@@ -121,48 +50,39 @@ from fitlib import config, gof, style
 from fitlib.backgroundModel import corePdf, fewz
 from fitlib.bkgOrders import short_name
 
-# the FEWZ pdfs' expected RooBinIntegrator warnings (backgroundModel/fewz.py);
-# biasDiagnose.py gets this through its import
 fewz.quiet_bin_integrator()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FITS_DIR = os.path.normpath(os.path.join(HERE, "..", "analysis", "FITS"))
 
-# ---------------------------------------------------------------------------
-# configuration
-# ---------------------------------------------------------------------------
 
 MH = 125.0
 MULTIPDF_CLASS = "RooMultiPdf"
-PULL_THRESHOLD = 0.20      # |Bias| (--metric) at or above this fails
-MIN_VALID_FRAC = 0.90      # warn when fewer toys than this give a usable pull
-PULL_RANGE = 5.0           # pull histogram and Gaussian fit over +/- this
+PULL_THRESHOLD = 0.20  # |Bias| at or above this fails
+MIN_VALID_FRAC = 0.90  # warn below this fraction of usable toys
+PULL_RANGE = 5.0  # of the pull histogram and its Gaussian fit
 PULL_BINS = 50
-PULL_FILL_RGB = (166, 206, 227)    # light blue
-PULL_LINE_RGB = (31, 120, 180)     # darker blue
-PULL_GAUS_RGB = (153, 0, 13)       # dark red
-SUMMARY_BAND_RGB = (217, 217, 217)  # light grey
-# summary plots: one row per generating member, sizes in pixels
+PULL_FILL_RGB = (166, 206, 227)
+PULL_LINE_RGB = (31, 120, 180)
+PULL_GAUS_RGB = (153, 0, 13)
+SUMMARY_BAND_RGB = (217, 217, 217)
+# summary plots, in pixels
 ROWS_CANVAS_W = 700
 ROWS_MIN_H = 300
-ROW_PX = 24                 # height of one row
-ROW_HEADROOM = 3            # rows on top: the title, the legend, a gap
+ROW_PX = 24
+ROW_HEADROOM = 3  # title, legend, gap
 ROWS_TOP_PX, ROWS_BOTTOM_PX = 48, 64
-ROWS_LEFT_PX, ROWS_RIGHT_PX = 120, 150   # member names | value column
+ROWS_LEFT_PX, ROWS_RIGHT_PX = 120, 150  # member names | values
 ROW_LABEL_PX, ROW_VALUE_PX = 16, 14
 
-# r range of the toy fits: r_inj -/+ --r-width * sigma_r(Asimov). Wide
-# enough that a fit with a wrong shape still has its minimum inside: --algo
-# singles reports an interval that hits the edge as the edge itself. The
-# lower edge stays above R_FLOOR_FRAC of the r at which S + B turns
-# negative somewhere (gof.r_floor), where the likelihood is undefined.
+# r range of the toy fits, in sigma_r(Asimov): wide, since an interval that hits
+# the edge is reported as the edge. The lower edge stays above R_FLOOR_FRAC of
+# the r at which S + B turns negative (gof.r_floor).
 R_WIDTH = 30.0
 R_FLOOR_FRAC = 0.9
-R_SEED_RANGE = 50.0        # range of the Asimov fit that sets it
+R_SEED_RANGE = 50.0  # of the Asimov fit that sets it
 
-# Discrete profiling, as recommended in the Combine documentation: Minuit
-# strategy 0, the parameters of the inactive members frozen, and the
-# constant terms hidden from the minimizer when the index changes.
+# discrete profiling, as the Combine documentation recommends
 DISCRETE_OPTS = [
     "--cminDefaultMinimizerStrategy", "0",
     "--X-rtd", "MINIMIZER_freezeDisassociatedParams",
@@ -177,54 +97,43 @@ COMBINE_FIT_OPTS = DISCRETE_OPTS + [
     "--cminFallbackAlgo", "Minuit2,Simplex,1:0.5",
 ]
 
-# per --mode: the cards it reads, where it writes, the Bias it quotes
-CARD_SUFFIX = {"envelope": "", "single": "_families"}   # buildWorkspace.py
+# per --mode: cards read, output folder, Bias quoted
+CARD_SUFFIX = {"envelope": "", "single": "_families"}
 OUT_SUFFIX = {"envelope": "", "single": "_single"}
 DEFAULT_METRIC = {"envelope": "median", "single": "mean", "core": "mean"}
-# Combine's multiSignalModel, for the core test with the signal in one bin
 MULTI_SIGNAL = "HiggsAnalysis.CombinedLimit.PhysicsModel:multiSignalModel"
 R_INIT_RANGE = "[1,-50,50]"
-MATRIX_PASS_RGB = (232, 232, 232)   # light grey
-MATRIX_FAIL_RGB = (246, 196, 190)   # light red
-# --mode single across the bins (Fig. 6.20): a colour and marker per
-# family, in a fixed order, so a family keeps them from plot to plot
+MATRIX_PASS_RGB = (232, 232, 232)
+MATRIX_FAIL_RGB = (246, 196, 190)
+# a colour and marker per family, the same in every plot
 SERIES_HEX = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4",
               "#008300", "#6250d6", "#e34948"]
 SERIES_MARKERS = [20, 21, 22, 23, 33, 34, 29, 47]
 SINGLE_BINS_NCOL = 3
-SINGLE_BINS_PANEL_PX = (520, 420)   # one panel, pixels, without the
-                                    # truth's label and the legend
-SINGLE_BINS_YMAX = 2.0              # the points from -YMAX to +YMAX (the
-                                    # note: 1.5); beyond, a triangle there
+SINGLE_BINS_PANEL_PX = (520, 420)  # without label, legend
+SINGLE_BINS_YMAX = 2.0  # a triangle beyond
 
-# quantileExpected of the three rows --algo singles writes per toy
+# quantileExpected of the rows --algo singles writes per toy
 Q_BEST, Q_LO, Q_HI = gof.Q_BEST, -0.32, 0.32
-# a toy's interval bound this close (fraction of the r range) to the range
-# edge is at it; biasDiagnose.py takes it for mu_fit too
+# an interval bound this close to the r range's edge (fraction) is at it
 EDGE_FRAC = 1e-3
 
 
 def rlabel(r):
-    """r_inj as a file-name token: 1 -> r1p00, -0.5 -> rm0p50."""
+    """r_inj as a file-name token: 1 -> r1p00, -0.5 -> rm0p50"""
     return ("r%.2f" % r).replace("-", "m").replace(".", "p")
 
 
 def stem_of(path):
-    """fit_<stem>.root -> <stem>"""
     return os.path.basename(path)[len("fit_"):-len(".root")]
 
 
-# ---------------------------------------------------------------------------
-# combine
-# ---------------------------------------------------------------------------
-
-# Line-buffer every command's output: else a job that aborts loses its
-# last lines to the file buffer, the reason among them.
+# line-buffered: a job that aborts keeps its last lines
 LINE_BUFFER = (["stdbuf", "-oL", "-eL"] if shutil.which("stdbuf") else [])
 
 
 def run_cmd(cmd, cwd, log, dry):
-    """Run one command, its output to `log`. Returns True on exit code 0."""
+    """Run one command, output to `log`. True on exit code 0."""
     line = " ".join(shlex.quote(c) for c in cmd)
     if dry:
         print(f"[dry-run] (cd {cwd} && {line})")
@@ -245,7 +154,6 @@ def run_cmd(cmd, cwd, log, dry):
 
 
 def last_line(path, width=160):
-    """The last non-empty line of a text file, cut to `width`."""
     try:
         with open(path, errors="replace") as fh:
             lines = [l.strip() for l in fh if l.strip()]
@@ -255,10 +163,8 @@ def last_line(path, width=160):
 
 
 def run_combine(cmd, outdir, name, method, dry):
-    """Run combine `cmd` (-n `name`) in outdir, logged to logs/<stem>.log,
-    and move its higgsCombine<name>.<method>.mH*.root (combine adds the
-    mass and seed) to <stem>.root, stem = name without its leading "_".
-    True if both worked."""
+    """Run combine in outdir, logged to logs/<stem>.log, and rename its output
+    to <stem>.root; stem = name without the leading "_". True if both worked."""
     stem = name[1:]
     if not run_cmd(cmd, outdir, os.path.join(outdir, "logs", f"{stem}.log"),
                    dry):
@@ -276,8 +182,8 @@ def run_combine(cmd, outdir, name, method, dry):
 
 
 def tally(results, quiet=("done", "exists"), label="", width=18):
-    """{status: [stems]} of the (stem, status) pairs, printing each whose
-    status is not in `quiet` (none if None) and then the counts."""
+    """Group (stem, status) pairs by status; print those not in `quiet`, then
+    the counts."""
     status = {}
     for stem, st in results:
         status.setdefault(st, []).append(stem)
@@ -289,9 +195,7 @@ def tally(results, quiet=("done", "exists"), label="", width=18):
 
 
 def shapes_basedir(card, candidates):
-    """The directory the card's relative `shapes` paths resolve from:
-    makeWorkspaces.py writes them relative to where it ran (parametricfit/ for
-    buildWorkspace.py, analysis/FITS/ for older cards)."""
+    """The directory the card's `shapes` paths are relative to"""
     paths = []
     with open(card) as fh:
         for line in fh:
@@ -309,8 +213,7 @@ def shapes_basedir(card, candidates):
 
 
 def build_t2w(card, t2w, dry, opts=()):
-    """text2workspace the card (with `opts`, e.g. a physics model), unless
-    the output is newer than the card."""
+    """text2workspace the card, unless the output is newer."""
     base = shapes_basedir(card, [HERE, os.path.dirname(card),
                                  os.path.dirname(os.path.dirname(card)),
                                  FITS_DIR])
@@ -326,9 +229,8 @@ def build_t2w(card, t2w, dry, opts=()):
 
 
 def find_multipdf(w, tag):
-    """The RooMultiPdf indexed by pdfindex_<tag>. text2workspace renames the
-    card's multipdf_<tag>_bkg to shapeBkg_<process>_<bin>, so match on the
-    index category, not the name."""
+    """The RooMultiPdf indexed by pdfindex_<tag> (text2workspace renames the
+    pdf, not the index)"""
     index = f"pdfindex_{tag}"
     multis = [p for p in w.allPdfs() if p.InheritsFrom(MULTIPDF_CLASS)]
     found = [p for p in multis if p.findServer(index)]
@@ -340,14 +242,13 @@ def find_multipdf(w, tag):
 
 
 def model_set(w, name):
-    """The named set of a text2workspace workspace, as names ({} if none)."""
+    """A named set of the workspace, as names"""
     s = w.set(name)
     return {v.GetName() for v in s} if s else set()
 
 
 def member_params(pdfs, observables, keep=()):
-    """Per pdf, the names of its floating RooRealVar parameters, the
-    observables and the names in `keep` left out."""
+    """Per pdf, its floating parameters without `observables` and `keep`"""
     keep = set(keep)
     out = []
     for pdf in pdfs:
@@ -360,16 +261,13 @@ def member_params(pdfs, observables, keep=()):
 
 
 def others_frozen(params):
-    """{i: the parameters to freeze when fitting with member i alone}: those
-    of the other members that member i does not use itself."""
+    """{i: the other members' parameters, which member i does not use}"""
     every = set().union(*params) if params else set()
     return {i: sorted(every - set(p)) for i, p in enumerate(params)}
 
 
 def open_ws(t2w):
-    """(file, its workspace "w") of a text2workspace output, Combine's
-    library loaded; stops if any of them is missing. The workspace lives as
-    long as the file: keep it open (or ROOT.SetOwnership(f, False))."""
+    """(file, workspace) of a text2workspace output; keep the file open."""
     if not pdefs.load_combine(quiet=True):
         raise SystemExit("needs libHiggsAnalysisCombinedLimit: run inside "
                          "the Combine container")
@@ -383,17 +281,14 @@ def open_ws(t2w):
 
 
 def constrained_nuisances(w):
-    """The names of the constrained nuisances: those with a global
-    observable <name>_In."""
+    """Nuisances with a global observable <name>_In"""
     globs = model_set(w, "globalObservables")
     return {n for n in model_set(w, "nuisances") if f"{n}_In" in globs}
 
 
 def read_members(t2w, tag, track=False):
-    """(names of the envelope members in pdfindex order, per member the
-    names of its own floating shape parameters, with `track` fit_tracked's
-    dict else None). The POI, the nuisances and the global observables are
-    never a member's, so they are never frozen."""
+    """(member names in pdfindex order, each one's own shape parameters, with
+    `track` fit_tracked's dict)"""
     f, w = open_ws(t2w)
     multi = find_multipdf(w, tag)
     pdfs = [multi.getPdf(i) for i in range(multi.getNumPdfs())]
@@ -410,10 +305,8 @@ def read_members(t2w, tag, track=False):
 
 
 def fit_tracked(w, frozen):
-    """{i: {"track": names, "npar": n}} per member i fitted alone: the
-    parameters that float in its toy fits (not r, MH, the global
-    observables or frozen[i]), for --trackParameters, and how many the
-    chi2 counts as fitted (the unconstrained ones, plus r)."""
+    """{i: {"track": names, "npar": n}}: the parameters floating in member
+    i's toy fits, and how many the chi2 counts (unconstrained ones plus r)"""
     skip = (model_set(w, "globalObservables") | model_set(w, "POI")
             | {"MH"})
     constrained = constrained_nuisances(w)
@@ -430,10 +323,8 @@ def fit_tracked(w, frozen):
 
 
 def read_singles(path, index_name=None):
-    """{iToy: {best, lo, hi, index}} from a MultiDimFit --algo singles file.
-
-    Rows are grouped by iToy and identified by quantileExpected, not by their
-    order, so a toy whose interval was not found simply lacks lo/hi."""
+    """{iToy: {best, lo, hi, index}} of a --algo singles file. Rows are told
+    apart by quantileExpected; a toy without an interval lacks lo/hi."""
     out = {}
     f = ROOT.TFile.Open(path)
     if not f or f.IsZombie():
@@ -461,7 +352,6 @@ def read_singles(path, index_name=None):
 
 
 def workspace_r_floor(t2w):
-    """gof.r_floor of a text2workspace output, or None"""
     if not pdefs.load_combine(quiet=True):
         return None
     f = ROOT.TFile.Open(t2w)
@@ -474,7 +364,7 @@ def workspace_r_floor(t2w):
 
 
 def floored(rrange, floor, r_inj):
-    """rrange with its lower edge at no less than R_FLOOR_FRAC * floor"""
+    """rrange with its lower edge at R_FLOOR_FRAC * floor or above"""
     if floor is None or rrange[0] >= R_FLOOR_FRAC * floor:
         return list(rrange)
     lo = R_FLOOR_FRAC * floor
@@ -490,10 +380,9 @@ def floored(rrange, floor, r_inj):
 
 def asimov_rrange(t2w, r_inj, outdir, extra, dry, label="",
                   width=R_WIDTH):
-    """(r range, source): r_inj -/+ width * sigma_r, "asimov", sigma_r the
-    wider error of an Asimov fit with the envelope floating, or the
-    +/- R_SEED_RANGE "fallback"; the lower edge floored. `label` keeps the
-    files of several workspaces in one outdir apart."""
+    """(r range, source): r_inj -/+ width * sigma_r of an Asimov fit
+    ("asimov"), or +/- R_SEED_RANGE ("fallback"). `label` separates several
+    workspaces in one outdir."""
     floor = None if dry else workspace_r_floor(t2w)
     name = f"_asimov{label}_{rlabel(r_inj)}"
     cmd = (["combine", "-M", "MultiDimFit", "-d", t2w, "-m", "%g" % MH,
@@ -507,7 +396,7 @@ def asimov_rrange(t2w, r_inj, outdir, extra, dry, label="",
     ok = run_combine(cmd, outdir, name, "MultiDimFit", dry)
     if dry:
         return [r_inj - R_SEED_RANGE, r_inj + R_SEED_RANGE], "fallback"
-    # one fit, whatever iToy combine gives the Asimov (not 0)
+    # one fit, whatever iToy combine gives the Asimov
     rows = (list(read_singles(os.path.join(outdir, f"{name[1:]}.root"))
                  .values()) if ok else [])
     toy = rows[0] if len(rows) == 1 else {}
@@ -528,8 +417,6 @@ def asimov_rrange(t2w, r_inj, outdir, extra, dry, label="",
 
 
 def gen_cmd(t2w, ntoys, seed, r_inj, setp, freeze, name, extra):
-    """combine -M GenerateOnly: ntoys toys at r = r_inj, with
-    --setParameters setp and --freezeParameters freeze."""
     return ["combine", "-M", "GenerateOnly", "-d", t2w, "-m", "%g" % MH,
             "-t", str(ntoys), "-s", str(seed), "--saveToys",
             "--expectSignal", "%g" % r_inj, "--setParameters", setp,
@@ -537,8 +424,7 @@ def gen_cmd(t2w, ntoys, seed, r_inj, setp, freeze, name, extra):
 
 
 def fit_cmd(t2w, toys, ntoys, seed, opts, name, extra):
-    """combine -M MultiDimFit of the toys file `toys`, --algo singles on r,
-    `opts` its parameter settings."""
+    """combine -M MultiDimFit --algo singles on the toys"""
     return (["combine", "-M", "MultiDimFit", "-d", t2w, "-m", "%g" % MH,
              "-t", str(ntoys), "-s", str(seed), "--toysFile", toys,
              "-P", "r", "--algo", "singles", "--floatOtherPOIs", "1"]
@@ -546,16 +432,13 @@ def fit_cmd(t2w, toys, ntoys, seed, opts, name, extra):
 
 
 def fit_stem(stem, ifit):
-    """The fit output's stem of the toys `stem` (gen<i>_<r>_s<seed>):
-    itself with the index floating (ifit None), gen<i>_fit<ifit>_... with
-    it frozen to member ifit."""
+    """gen<i>_<r>_s<seed>, or gen<i>_fit<ifit>_... with the index frozen"""
     return stem if ifit is None else stem.replace("_", f"_fit{ifit}_", 1)
 
 
 def gen_toys(t2w, tag, igen, r_inj, ntoys, seed, outdir, extra, force, dry):
-    """`ntoys` toys from member igen (pdfindex frozen to it), r = r_inj.
-    Returns (stem, toys file or None). An existing file is reused, unless
-    force (the envelope may have changed since)."""
+    """Toys from member igen: (stem, file or None). An existing file is
+    reused unless `force`."""
     idx = f"pdfindex_{tag}"
     stem = f"gen{igen}_{rlabel(r_inj)}_s{seed}"
     toys = os.path.join(outdir, f"toys_{stem}.root")
@@ -568,19 +451,15 @@ def gen_toys(t2w, tag, igen, r_inj, ntoys, seed, outdir, extra, force, dry):
 
 
 def frozen_list(idx, freeze):
-    """The --freezeParameters value with pdfindex frozen: MH, the index, and
-    `freeze`, the parameters of the other members."""
+    """--freezeParameters: MH, the index and `freeze`"""
     return ",".join(["MH", idx] + list(freeze))
 
 
 def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
              extra, dry, ifit=None, freeze=(), track=()):
-    """Fit the toys of `stem` with pdfindex floating (ifit None), as the
-    limit does, or frozen to member ifit with `freeze` frozen too (the
-    other members' parameters: floating, they leave Migrad's Hessian
-    singular and Minuit2 aborts the job), `track` written at each toy's
-    best fit (--trackParameters, for its chi2). Returns (the fit's stem,
-    whether it ran and its output was kept)."""
+    """Fit the toys of `stem`, the index floating (ifit None) or frozen to
+    ifit with the others' parameters `freeze`: floating, they make Minuit2
+    abort. `track`: --trackParameters. Returns (stem, ok)."""
     idx = f"pdfindex_{tag}"
     fstem = fit_stem(stem, ifit)
     if ifit is None:
@@ -601,10 +480,8 @@ def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
 
 def toy_job(t2w, tag, igen, r_inj, rrange, ntoys, seed, outdir, extra,
             force, dry, fits=None, frozen=None, tracked=None):
-    """One chunk of toys from member igen, then its fits: the envelope
-    floating (fits None), or once per member in `fits`, the index and
-    frozen[member] frozen. Fits whose output exists are skipped (unless
-    force). Returns [(fit stem, status)]."""
+    """One chunk of toys from member igen, then its fits: the envelope, or
+    each member in `fits`. Returns [(fit stem, status)]."""
     stem = f"gen{igen}_{rlabel(r_inj)}_s{seed}"
     todo = [None] if fits is None else list(fits)
 
@@ -633,9 +510,7 @@ def toy_job(t2w, tag, igen, r_inj, rrange, ntoys, seed, outdir, extra,
 
 
 def sig_job(t2w, tag, ifit, outdir, extra, force, dry, freeze=()):
-    """Expected significance with the background frozen to member ifit:
-    Asimov (-t -1) from the pre-fit model, r = 1 (the Run 2 note's figure
-    of merit, its Table 6.14)."""
+    """Expected significance with member ifit: pre-fit Asimov, r = 1"""
     idx = f"pdfindex_{tag}"
     name = f"_sig_fit{ifit}"
     if os.path.isfile(os.path.join(outdir, f"{name[1:]}.root")) and not force:
@@ -650,7 +525,6 @@ def sig_job(t2w, tag, ifit, outdir, extra, force, dry, freeze=()):
 
 
 def read_significance(path):
-    """The expected significance in a -M Significance output, or None."""
     if not os.path.isfile(path):
         return None
     f = ROOT.TFile.Open(path)
@@ -665,8 +539,7 @@ def read_significance(path):
 
 
 def fit_indices(names, tag, wanted):
-    """pdfindex of every member to fit with in --mode single: all, or those
-    named in --fit-models (members this bin does not have are skipped)."""
+    """pdfindex of the members to fit with: all, or --fit-models"""
     short = [short_name(n, tag) for n in names]
     if not wanted:
         return list(range(len(names)))
@@ -677,15 +550,13 @@ def fit_indices(names, tag, wanted):
 
 
 def tag_outdir(tag, args):
-    """<outdir>/<tag>, or <outdir>/<tag>_single for --mode single"""
     return os.path.abspath(os.path.join(args.outdir,
                                         tag + OUT_SUFFIX[args.mode]))
 
 
 def toy_rrange(rr, key, t2w, r_inj, outdir, extra, args, label=""):
-    """Set rr[key], the r range of the toy fits at r_inj: --rrange, or
-    asimov_rrange's if there is none yet (or --force). Returns its source
-    ("user", "asimov", "fallback"), None if the range was kept."""
+    """Set rr[key], the r range of the toy fits at r_inj, unless there is one.
+    Returns its source, or None if kept."""
     if args.rrange:
         rr[key] = list(args.rrange)
         return "user"
@@ -733,9 +604,9 @@ def run_tag(tag, args):
                  "envelope": names, "mh": MH,
                  "combine_opts": COMBINE_FIT_OPTS + extra})
     meta.setdefault("rrange", {})
-    meta.setdefault("rrange_source", {})   # asimov, fallback or user
-    meta.setdefault("r_width", {})         # its width in sigma_r (asimov)
-    meta.setdefault("ntoys", {})       # per job, to count fits that wrote nothing
+    meta.setdefault("rrange_source", {})  # asimov, fallback or user
+    meta.setdefault("r_width", {})  # in sigma_r
+    meta.setdefault("ntoys", {})  # per job, to count fits that wrote nothing
     print(("  envelope : " if args.mode == "envelope" else "  truths   : ")
           + ", ".join(f"[{i}] {short_name(n, tag)}"
                       for i, n in enumerate(names)))
@@ -780,7 +651,7 @@ def run_tag(tag, args):
                     meta["ntoys"][fit_stem(f"gen{igen}_{key}_s{seed}",
                                            ifit)] = n
                 jobs.append((igen, r_inj, rrange, n, seed))
-    if frozen is not None:    # for the --only fit tasks
+    if frozen is not None:  # for --only fit
         meta["frozen"] = {str(i): list(v) for i, v in frozen.items()}
     if tracked is not None:
         meta["tracked"] = {str(i): v for i, v in tracked.items()}
@@ -793,7 +664,7 @@ def run_tag(tag, args):
           + ("toy generation" if prepare else f"{nfit} fit(s) each")
           + f", {args.jobs} at a time")
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        if fits is not None:     # the significances first: one fit each
+        if fits is not None:
             for ifit, st in pool.map(
                     lambda i: sig_job(t2w, tag, i, outdir, extra, args.force,
                                       args.dry_run, frozen[i]), fits):
@@ -801,7 +672,7 @@ def run_tag(tag, args):
                     print(f"  significance with "
                           f"{short_name(names[ifit], tag)}: {st}")
 
-        def gen(job):           # the toys only, for the --only fit tasks
+        def gen(job):  # toys only, for --only fit
             igen, r_inj, _, ntoys, seed = job
             stem, toys = gen_toys(t2w, tag, igen, r_inj, ntoys, seed,
                                   outdir, extra, args.force, args.dry_run)
@@ -820,19 +691,15 @@ def run_tag(tag, args):
 
 
 def toy_chunks(args, igen):
-    """[(ntoys, seed)]: the --toys-per-job chunks of truth igen's toys;
-    job k of member i uses seed + 1000*i + k."""
+    """[(ntoys, seed)] of truth igen's toys: seed + 1000*igen + chunk"""
     nchunks = int(math.ceil(args.ntoys / float(args.toys_per_job)))
     return [(min(args.toys_per_job, args.ntoys - k * args.toys_per_job),
              args.seed + 1000 * igen + k) for k in range(nchunks)]
 
 
 def run_fit_task(tag, args):
-    """--only fit: one test, every chunk of truth --truth's toys fitted
-    with member --fit (--mode single) or with the envelope floating. Reads
-    what --only prepare wrote and writes only its own fit files, so the
-    tests of a tag can run at once (submitBias.py's Slurm array). Fits
-    whose output exists are skipped."""
+    """--only fit: truth --truth fitted with --fit, or the envelope. Writes
+    only its own files, so the tests can run at once (submitBias.py)."""
     outdir = tag_outdir(tag, args)
     meta_path = os.path.join(outdir, "meta.json")
     if not os.path.isfile(meta_path):
@@ -888,20 +755,15 @@ def run_fit_task(tag, args):
         raise SystemExit(1)
 
 
-# ---------------------------------------------------------------------------
-# the toys' goodness of fit (--mode single)
-# ---------------------------------------------------------------------------
-
 FIT_STEM = re.compile(r"^gen(\d+)_fit(\d+)_(.+)_s(\d+)$")
 _CHANNELS = {}
 
 
 def load_channel(t2w, tag):
-    """(workspace, RooMultiPdf of pdfindex_<tag>, the observable, the S+B
-    RooAddPdf holding the multipdf) of a one-channel text2workspace output,
-    the file kept open."""
+    """(workspace, RooMultiPdf, observable, S+B RooAddPdf) of a one-channel
+    workspace"""
     f, w = open_ws(t2w)
-    ROOT.SetOwnership(f, False)         # keep the workspace alive
+    ROOT.SetOwnership(f, False)  # keep the workspace alive
     multi = find_multipdf(w, tag)
     obs = [v for v in (w.set("observables") or [])
            if v.InheritsFrom("RooRealVar")]
@@ -917,7 +779,6 @@ def load_channel(t2w, tag):
 
 
 def gof_channel(t2w, tag):
-    """(gof.Channel, pdfindex) of the workspace, loaded once."""
     if t2w not in _CHANNELS:
         w, _, x, add = load_channel(t2w, tag)
         _CHANNELS[t2w] = (gof.Channel(x, add, {v.GetName(): v for v in
@@ -931,8 +792,7 @@ def gof_path(outdir, fstem):
 
 
 def write_gof(outdir, meta, tag, fstem, force):
-    """gof_<fstem>.json: per toy of fit_<fstem>.root, the chi2, ndf and
-    p-value of its fit. Returns what happened, for the log."""
+    """Write gof_<fstem>.json: chi2, ndf, p per toy. Returns its status."""
     out = gof_path(outdir, fstem)
     fit = os.path.join(outdir, f"fit_{fstem}.root")
     if (not force and os.path.isfile(out)
@@ -956,7 +816,6 @@ def write_gof(outdir, meta, tag, fstem, force):
 
 
 def write_gofs(outdir, meta, tag, force):
-    """write_gof for every --mode single fit file in outdir"""
     def results():
         for fit in sorted(glob.glob(os.path.join(outdir,
                                                  "fit_gen*_fit*_s*.root"))):
@@ -965,15 +824,9 @@ def write_gofs(outdir, meta, tag, force):
     tally(results(), quiet=None, label="chi2 ", width=14)
 
 
-# ---------------------------------------------------------------------------
-# report
-# ---------------------------------------------------------------------------
-
 def pulls_of(rows, r_inj, rrange, requested):
-    """(pulls, mu_fit - mu_inj, {index: toys that chose it}, {reason:
-    toys dropped}) of one (member, r_inj), rows = {path: read_singles(path)}
-    of its fit files. `requested` maps a file's stem to the toys its job
-    generated, so a toy whose fit wrote no row counts as failed."""
+    """(pulls, mu_fit - mu_inj, {index: toys}, {reason: toys dropped}).
+    `requested`: toys per file stem; a toy without a row counts as failed."""
     edge = EDGE_FRAC * (rrange[1] - rrange[0])
     pulls, dr, chosen = [], [], {}
     drop = {"no_fit": 0, "no_interval": 0, "at_r_boundary": 0}
@@ -986,7 +839,7 @@ def pulls_of(rows, r_inj, rrange, requested):
             if "index" in toy:
                 chosen[toy["index"]] = chosen.get(toy["index"], 0) + 1
             d = toy["best"] - r_inj
-            # the error on the side facing the injected value
+            # the error facing the injected value
             side = "hi" if d < 0 else "lo"
             if side not in toy:
                 drop["no_interval"] += 1
@@ -1015,9 +868,7 @@ def pull_hist(name, pulls):
 
 
 def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric):
-    """Pull statistics of one truth (and fit function). The quoted Bias,
-    "bias" +/- "bias_err", is the median (flashggFinalFit) or the mean (the
-    Run 2 note) of the pulls, as `metric` says; pass is |bias| < threshold."""
+    """Pull statistics of one truth. "bias" is the median or mean (`metric`)."""
     n = len(pulls)
     ntot = n + sum(drop.values())
     s = {"n_toys": ntot, "n_valid": n, "dropped": drop,
@@ -1028,7 +879,7 @@ def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric):
     mean = sum(pulls) / n
     rms = math.sqrt(sum((p - mean) ** 2 for p in pulls) / max(n - 1, 1))
     s.update(median_pull=gof.median(pulls),
-             # standard error of the median of a Gaussian sample
+             # of the median of a Gaussian sample
              median_pull_err=1.2533 * rms / math.sqrt(n),
              mean_pull=mean, mean_pull_err=rms / math.sqrt(n), rms_pull=rms,
              median_dr=gof.median(dr), metric=metric)
@@ -1049,7 +900,6 @@ def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric):
 
 
 def draw_label(pad, right):
-    """CMS label and `right` text in the pad's top margin."""
     l, r = pad.GetLeftMargin(), pad.GetRightMargin()
     t = pad.GetTopMargin()
     y = 1 - t + 0.2 * t
@@ -1058,7 +908,7 @@ def draw_label(pad, right):
     if style.CMS_EXTRA_TEXT:
         lat.SetTextFont(52)
         lat.SetTextSize(style.EXTRA_OVER_CMS_TEXT_SIZE * style.CMS_TEXT_SIZE_FRAC * t)
-        # 0.14 of the 600 px wide canvas, kept at 84 px on wider ones
+        # 84 px on any canvas width
         lat.DrawLatex(l + 0.14 * style.CANVAS_W / pad.GetWw(), y,
                       style.CMS_EXTRA_TEXT)
     lat.SetTextFont(42)
@@ -1069,8 +919,7 @@ def draw_label(pad, right):
 
 
 def draw_label_px(pw, ph, x0, x1, right):
-    """CMS label from x0 and `right` text up to x1, 6 px below the top of
-    a pad pw x ph pixels: pixel fonts, so the same size on any canvas."""
+    """CMS label and `right` text above a pad of pw x ph pixels"""
     lat = style.latex(18, 63, 13)
     y = 1 - 6.0 / ph
     lat.DrawLatex(x0 / pw, y, style.CMS_TEXT)
@@ -1096,7 +945,6 @@ def new_canvas(name):
 
 
 def set_margins_px(pad, w, h, left, right, top, bottom):
-    """The pad's margins, given in pixels of its w x h."""
     pad.SetLeftMargin(left / w)
     pad.SetRightMargin(right / w)
     pad.SetTopMargin(top / h)
@@ -1104,8 +952,7 @@ def set_margins_px(pad, w, h, left, right, top, bottom):
 
 
 def px_canvas(outbase, w, h, margins=None):
-    """A w x h pixel canvas, c_<basename of outbase>, with (left, right,
-    top, bottom) margins in pixels if given."""
+    """A w x h pixel canvas; margins: (left, right, top, bottom) in pixels"""
     style.setup_style()
     c = ROOT.TCanvas(f"c_{os.path.basename(outbase)}", "", w, h)
     if margins:
@@ -1147,12 +994,9 @@ def plot_member(pulls, s, tag, gen, r_inj, outbase, pdf):
 
 
 def plot_rows(groups, title, threshold, outbase, pdf):
-    """The Bias (--metric) as one row per truth, grouped under a header row
-    per BDT bin (or core-PDF test); groups = [(header or None, {truth:
-    summary})]. The value is printed in a column on the right, a failing
-    member is a red square. Pixel fonts, so the canvas grows with the rows
-    and the text keeps its size."""
-    rows = []                                   # (label, summary or None)
+    """The Bias as one row per truth; groups = [(header or None, {truth:
+    summary})]. A failing one is a red square."""
+    rows = []  # label, summary or None
     for header, members in groups:
         if header is not None:
             rows.append((f"#bf{{{header}}}", None))
@@ -1161,7 +1005,7 @@ def plot_rows(groups, title, threshold, outbase, pdf):
     ny = n + head
     w = ROWS_CANVAS_W
     h = max(ROWS_MIN_H, ROWS_TOP_PX + ROWS_BOTTOM_PX + ROW_PX * ny)
-    # wide enough for the longest label (about 9 px a character at 16 px)
+    # about 9 px a character
     longest = max(len(lb.replace("#bf{", "").rstrip("}")) for lb, _ in rows)
     c = px_canvas(outbase, w, h, (max(ROWS_LEFT_PX, 9 * longest + 24),
                                   ROWS_RIGHT_PX, ROWS_TOP_PX, ROWS_BOTTOM_PX))
@@ -1200,7 +1044,7 @@ def plot_rows(groups, title, threshold, outbase, pdf):
     zero.SetLineStyle(2)
     zero.Draw()
     keep = [c, frame, band, zero]
-    # a thin line above every header row after the first
+    # a line above every header but the first
     for k, (label, s) in enumerate(rows):
         if s is None and k > 0:
             ln = ROOT.TLine(-lim, n - k, lim, n - k)
@@ -1243,8 +1087,7 @@ def plot_rows(groups, title, threshold, outbase, pdf):
             gr.Draw("P same")
     frame.Draw("AXIS same")
 
-    # headroom: the title on the top row, the legend and the value column's
-    # header on the row below it
+    # title, then the legend and value header
     yt, yh = ndc_y(n + head - 0.85), ndc_y(n + head - 1.85)
     lat = style.latex(ROW_LABEL_PX, 43, 12)
     lat.DrawLatex(c.GetLeftMargin() + 0.02, yt, title)
@@ -1266,15 +1109,12 @@ def plot_rows(groups, title, threshold, outbase, pdf):
 
 def collect_member(outdir, prefix, r_inj, rrange, index_name, requested,
                    nmembers, threshold, metric):
-    """Summary of the fit files fit_<prefix>_s*.root (one truth, and one fit
-    function in --mode single), with the toys of jobs that wrote nothing
-    counted as dropped. Returns (summary, pulls)."""
+    """(summary, pulls) of the fit files fit_<prefix>_s*.root"""
     files = sorted(glob.glob(os.path.join(outdir, f"fit_{prefix}_s*.root")))
     pulls, dr, chosen, drop = pulls_of(
         {path: read_singles(path, index_name) for path in files},
         r_inj, rrange, requested)
-    # jobs that never wrote a fit file (combine crashed): their toys count
-    # as dropped, so the valid fraction is out of all requested
+    # toys of jobs that wrote no file count as dropped
     stems = [stem_of(p) for p in files]
     failed = sorted(st for st in requested
                     if st.startswith(f"{prefix}_s") and st not in stems)
@@ -1298,7 +1138,7 @@ def read_meta(tag, args):
 
 
 def load_meta(outdir, title, hint="run the toys first"):
-    """outdir's meta.json, or None (said so under `title`, with `hint`)"""
+    """outdir's meta.json, or None with a message"""
     meta_path = os.path.join(outdir, "meta.json")
     if not os.path.isfile(meta_path):
         print(f"\n=== {title} === no {meta_path}; {hint}")
@@ -1313,8 +1153,7 @@ def report_plotdir(args, category):
 
 
 def toy_rranges(meta, tag, args):
-    """(r_inj, its file label, the r range of its toy fits) per --inject
-    value with toys"""
+    """(r_inj, its file label, r range) per --inject value with toys"""
     for r_inj in args.inject:
         key = rlabel(r_inj)
         if key not in meta["rrange"]:
@@ -1366,10 +1205,7 @@ def report_tag(tag, args):
 
 
 def report_single(tag, args):
-    """The Run 2 note's matrix: Bias of every fit function (pdfindex frozen)
-    on the toys of every truth. A function is usable if |Bias| < threshold
-    against every truth; of those, the one with the best expected
-    significance is chosen."""
+    """The truth x fit matrix, and the chosen function"""
     outdir, meta = read_meta(tag, args)
     if meta is None:
         return {}
@@ -1381,7 +1217,7 @@ def report_single(tag, args):
 
     out = {}
     for r_inj, key, rrange in toy_rranges(meta, tag, args):
-        matrix = {}               # fit -> truth -> summary
+        matrix = {}  # fit -> truth -> summary
         for j in fits:
             row = {}
             for igen, gen in enumerate(names):
@@ -1389,7 +1225,7 @@ def report_single(tag, args):
                                       r_inj, rrange, None,
                                       meta.get("ntoys", {}), len(names),
                                       args.threshold, args.metric)
-                s.pop("chosen_index", None)     # the index is frozen
+                s.pop("chosen_index", None)
                 row[gen] = s
             matrix[names[j]] = row
         functions = {}
@@ -1427,16 +1263,13 @@ def report_single(tag, args):
 
 
 def plot_matrix(summary, outbase, pdf):
-    """Truth x fit matrix of the Bias, one cell per pair: the value in the
-    cell, light red where |Bias| >= threshold. On the right, per fit
-    function: its worst |Bias|, its expected significance, and which one is
-    chosen. Pixel fonts, so the canvas grows with the matrix."""
+    """Truth x fit matrix of the Bias, failing cells red; on the right each
+    function's worst |Bias| and expected significance"""
     truths, fits = summary["truths"], summary["fits"]
     thr, metric = summary["threshold"], summary["metric"]
     nx, ny = len(truths), len(fits)
-    cw, ch = 64, 30                                  # cell, pixels
-    # from the top, in pixels: the CMS label (to 30), the title, the
-    # column heads, the matrix
+    cw, ch = 64, 30  # pixels
+    # from the top, in pixels
     title_y, head_y = 40, 68
     left, right, top, bottom = 120, 210, head_y + 14, 104
     w, h = left + right + cw * nx, top + bottom + ch * ny
@@ -1448,7 +1281,7 @@ def plot_matrix(summary, outbase, pdf):
     for i, t in enumerate(truths):
         frame.GetXaxis().SetBinLabel(i + 1, t)
     for k, f in enumerate(fits):
-        frame.GetYaxis().SetBinLabel(ny - k, f)       # first fit on top
+        frame.GetYaxis().SetBinLabel(ny - k, f)
     for ax in (frame.GetXaxis(), frame.GetYaxis()):
         ax.SetLabelFont(43)
         ax.SetLabelSize(14)
@@ -1472,7 +1305,6 @@ def plot_matrix(summary, outbase, pdf):
                           "%+.2f" % s["bias"] if "bias" in s else "-")
     frame.Draw("AXIS same")
 
-    # per fit function, right of the matrix
     def ndc_y(y):
         return c.GetBottomMargin() + y / float(ny) * (
             1 - c.GetBottomMargin() - c.GetTopMargin())
@@ -1499,7 +1331,7 @@ def plot_matrix(summary, outbase, pdf):
     lat.DrawLatex(c.GetLeftMargin(), 1 - title_y / float(h),
                   f"{summary['tag']}, #mu_{{inj}} = {summary['r_inj']:g}: "
                   f"{metric} Bias, red where |Bias| #geq {thr:g}")
-    # axis titles by hand: pixel-font title offsets do not scale
+    # by hand: pixel-font title offsets do not scale
     lat.SetTextSize(14)
     lat.SetTextColor(ROOT.kGray + 2)
     lat.SetTextAlign(21)
@@ -1515,14 +1347,13 @@ def plot_matrix(summary, outbase, pdf):
 
 
 def family_label(fam):
-    """exponential -> "S-Exp": the family's plot label without the order"""
+    """The family's plot label, without the order"""
     return pdefs.FAMILY_LABEL.get(fam, fam).format(n="")
 
 
 def single_by_family(by_bin):
-    """{truth family: {fit family: {bin: cell summary}}} from the
-    --mode single reports of several bins. The F-test order of a family
-    can differ from bin to bin, so the bins are matched by family."""
+    """{truth family: {fit family: {bin: cell summary}}}: matched by family,
+    since orders differ between bins"""
     fam_of = pdefs.FAMILY_OF
     out = {}
     for b, summary in by_bin.items():
@@ -1534,7 +1365,7 @@ def single_by_family(by_bin):
 
 
 def family_orders(by_bin):
-    """{family: [its member's order in each bin, None where absent]}"""
+    """{family: [its order in each bin, or None]}"""
     fam_of = pdefs.FAMILY_OF
     out = {}
     for i, summary in enumerate(by_bin.values()):
@@ -1547,20 +1378,17 @@ def family_orders(by_bin):
 
 
 def ordered_label(fam, orders):
-    """A family with orders (its label has an {n}: the Bernstein ones,
-    BWZRedux, S-Exp, S-Pow) with its order: "FEWZ #times Bern3" when every
-    bin has the same one, else one per bin, "Bern3/3/2/1/1"; the others
-    (BWZGamma) as family_label."""
+    """"Bern3", or "Bern3/3/2/1/1" when the bins differ"""
     present = {o for o in orders or [] if o is not None}
     if "{n}" not in pdefs.FAMILY_LABEL.get(fam, "") or not present:
         return family_label(fam)
-    n = (str(present.pop()) if len(present) == 1   # absent bins aside
+    n = (str(present.pop()) if len(present) == 1
          else "/".join("-" if o is None else str(o) for o in orders))
     return pdefs.FAMILY_LABEL[fam].format(n=n)
 
 
 def family_order(names):
-    """DEFAULT_FAMILIES first, then the other families, then the rest"""
+    """Default families first, then the other known ones"""
     order = pdefs.DEFAULT_FAMILIES + [f for f in pdefs.BKG_FAMILIES
                                       if f not in pdefs.DEFAULT_FAMILIES]
     return sorted(names, key=lambda f: (order.index(f) if f in order
@@ -1571,16 +1399,13 @@ _TEXT_PX = []
 
 
 def text_px(text, size):
-    """The width in pixels of the TLatex `text` in font 43 at `size`:
-    ROOT's measure (on a canvas of its own, so call it before drawing), at
-    least 0.55 em a character, Helvetica's mean (ROOT's can come out
-    short)."""
+    """Width of `text` in pixels, at least 0.55 em a character (ROOT's can
+    come out short). Call before drawing."""
     shown = re.sub(r"#bf\{([^}]*)\}", r"\1", text).replace("#times", "x")
     return max(_root_text_px(text, size), 0.55 * size * len(shown))
 
 
 def _root_text_px(text, size):
-    """TLatex.GetXsize on a 1000 px wide canvas, in pixels"""
     if not _TEXT_PX:
         _TEXT_PX.append(ROOT.TCanvas("c_text_px", "", 1000, 100))
     pad = ROOT.gPad
@@ -1595,13 +1420,9 @@ def _root_text_px(text, size):
 
 
 def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
-    """The Run 2 note's Fig. 6.20 across the BDT bins: one panel per truth
-    family, the Bias against the bin, a line per fit family (labelled with
-    its orders, "Bern3/3/2/1/1" when they differ by bin). A point beyond
-    +/- SINGLE_BINS_YMAX is an open triangle inside that edge, labelled
-    with its value, and breaks the line. Pixel fonts, so the canvas grows
-    with the panels."""
-    cells = single_by_family(by_bin)          # truth -> fit -> bin -> s
+    """The note's Fig. 6.20: per truth family, the Bias against the bin, a
+    line per fit family. Beyond +/- SINGLE_BINS_YMAX: a triangle."""
+    cells = single_by_family(by_bin)  # truth -> fit -> bin -> summary
     orders = family_orders(by_bin)
     panels = family_order(cells)
     series = family_order({s for row in cells.values() for s in row})
@@ -1610,9 +1431,8 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
     ncol = min(SINGLE_BINS_NCOL, len(panels))
     nrow = int(math.ceil(len(panels) / float(ncol)))
     pw, ph = SINGLE_BINS_PANEL_PX
-    left, right, bottom = 70.0, 14.0, 46.0       # pixels
-    # above the frame, the truth (two lines); inside it, on top, the
-    # legend, in as many columns as fit, its rows balanced
+    left, right, bottom = 70.0, 14.0, 46.0
+    # the legend in as many columns as fit
     head_px = 46
     labels = {s: ordered_label(s, orders.get(s)) for s in series}
     entry_px = max(text_px(t, 12) for t in labels.values()) + 26.0
@@ -1638,8 +1458,8 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
         proxies[s] = g
     ymax = ytop = SINGLE_BINS_YMAX
     top = 30.0 + head_px
-    leg_px = 15.0 * leg_rows + 8.0      # the legend, at the frame's top
-    # the off-scale triangles above go under the legend, not behind it
+    leg_px = 15.0 * leg_rows + 8.0
+    # off-scale triangles go under the legend
     up_from = ytop - leg_px / (ph - top - bottom) * (ytop + ymax)
     for k, p in enumerate(panels):
         col, row = k % ncol, k // ncol
@@ -1670,8 +1490,7 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
         frame.GetYaxis().SetTitleOffset(1.9)
         frame.GetYaxis().SetNdivisions(505)
         frame.GetXaxis().SetLabelOffset(0.012)
-        # ticks and faint lines at the bin edges by hand (ROOT ticks a
-        # labelled axis its own way); labels and points at the centres
+        # ticks at the bin edges, labels and points at the centres
         frame.GetXaxis().SetTickLength(0)
         frame.Draw("AXIS")
         band = ROOT.TBox(-0.5, -threshold, nb - 0.5, threshold)
@@ -1682,7 +1501,7 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
         zero.SetLineColor(ROOT.kGray + 2)
         zero.Draw()
         keep += [pad, frame, band, zero]
-        tick = 8.0 / (ph - top - bottom) * (ytop + ymax)   # 8 px tall
+        tick = 8.0 / (ph - top - bottom) * (ytop + ymax)  # 8 px
         for i in range(1, nb):
             xe = i - 0.5
             sep = ROOT.TLine(xe, -ymax, xe, ytop)
@@ -1695,18 +1514,18 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
                 t.Draw()
                 keep.append(t)
         edge = style.latex(11, 43, 12, ndc=False)
-        stacked = {}                    # off-scale points per bin and side
+        stacked = {}  # off-scale points per bin and side
         for s in series:
             per_bin = cells[p].get(s, {})
             gr = ROOT.TGraphErrors()
-            off = {True: ROOT.TGraph(), False: ROOT.TGraph()}   # above?
-            runs = [[]]                 # the line, broken where off scale
+            off = {True: ROOT.TGraph(), False: ROOT.TGraph()}  # above?
+            runs = [[]]  # the line, broken where off scale
             for i, b in enumerate(bins):
                 cell = per_bin.get(b, {})
                 if "bias" not in cell:
                     runs.append([])
                     continue
-                x = float(i)            # every series at the bin centre
+                x = float(i)
                 v = cell["bias"]
                 if -ymax <= v <= ytop:
                     n = gr.GetN()
@@ -1751,19 +1570,18 @@ def plot_single_bins(by_bin, title, r_inj, threshold, metric, outbase, pdf):
         keep.append(edge)
         frame.Draw("AXIS same")
 
-        # above the frame, the truth; the legend inside it, at the top
-        yh = 1 - 30.0 / ph                         # top of the band
+        yh = 1 - 30.0 / ph
         lat = style.latex(14, 43, 13)
         lat.DrawLatex(left / pw, yh - 4.0 / ph,
                       "Toys from #bf{%s}" % ordered_label(p, orders.get(p)))
         lat.SetTextSize(12)
         lat.DrawLatex(left / pw, yh - 23.0 / ph,
                       f"m_{{H}} = {MH:g} GeV, #mu_{{inj}} = {r_inj:g}")
-        yf = 1 - top / ph                          # top of the frame
+        yf = 1 - top / ph
         leg = style.legend((left + 8.0) / pw, yf - leg_px / ph,
                            1 - right / pw, yf - 6.0 / ph, 12, 43)
         leg.SetNColumns(leg_cols)
-        leg.SetMargin(min(0.2, 22.0 * leg_cols / frame_w))   # 22 px marker
+        leg.SetMargin(min(0.2, 22.0 * leg_cols / frame_w))
         for s in series:
             leg.AddEntry(proxies[s], labels[s], "lp")
         leg.Draw()
@@ -1867,12 +1685,8 @@ def print_table(summary):
           + ("PASSES" if summary["pass"] else "FAILS"))
 
 
-# ---------------------------------------------------------------------------
-# --mode core: the Run 2 note's core-PDF bias test (Sec. 6.4.2)
-# ---------------------------------------------------------------------------
-
 def chain_name(category, bins, year):
-    """the combined card's name, as buildWorkspace.py makes it"""
+    """The combined card's name, as in buildWorkspace.py"""
     import types
     import buildWorkspace
     return buildWorkspace.chain_name(types.SimpleNamespace(
@@ -1886,8 +1700,7 @@ def core_outdir(category, args):
 
 
 def signal_opts(test):
-    """text2workspace options for one test: signal in bin `test` only (the
-    other bins' signal scaled to 0), or the default model for "all"."""
+    """text2workspace options: signal in bin `test` only, or in all"""
     if test == "all":
         return []
     return ["-P", MULTI_SIGNAL,
@@ -1896,8 +1709,7 @@ def signal_opts(test):
 
 
 def family_indices(t2w, tags):
-    """{family: {tag: pdfindex}} for the families every bin has, from the
-    *_families workspace (each bin's multipdf, pdfindex_<tag>)."""
+    """{family: {tag: pdfindex}} for the families every bin has"""
     fam_of = pdefs.FAMILY_OF
     per_bin = {}
     for tag in tags:
@@ -1916,9 +1728,7 @@ def family_indices(t2w, tags):
 
 def core_job(gen_t2w, fit_t2w, stem, truth_idx, index, r_inj, rrange,
              ntoys, seed, outdir, extra, force, dry):
-    """Toys from one family in every bin (the families workspace, every
-    pdfindex_<tag> frozen to it), fitted with the core-PDF, its shared
-    index floating. Returns (stem, status)."""
+    """Toys from one family in every bin, fitted with the core-PDF"""
     toys = os.path.join(outdir, f"toys_{stem}.root")
     fit = os.path.join(outdir, f"fit_{stem}.root")
     if os.path.isfile(fit) and not force:
@@ -1941,9 +1751,7 @@ def core_job(gen_t2w, fit_t2w, stem, truth_idx, index, r_inj, rrange,
 
 
 def run_core(category, args):
-    """For every test (one bin, or all) and every family: toys from that
-    family in every bin, with the signal injected in the tested bin(s),
-    fitted with the core-PDF across all bins."""
+    """Every test (one bin, or all) with toys from every family"""
     name = chain_name(category, args.bins, args.year)
     outdir = core_outdir(category, args)
     os.makedirs(os.path.join(outdir, "logs"), exist_ok=True)
@@ -2024,8 +1832,7 @@ def run_core(category, args):
 
 
 def report_core(category, args):
-    """Bias per test and truth family; the core-PDF passes if every
-    |Bias| < threshold."""
+    """Bias per test and truth family"""
     outdir = core_outdir(category, args)
     meta = load_meta(outdir, f"{category} core-PDF")
     if meta is None:
@@ -2218,8 +2025,7 @@ def main():
 
 
 def plot_bins(reports, args):
-    """The bins side by side, per category and r_inj with two bins or more:
-    the --mode single Bias per family, or the --mode envelope summaries."""
+    """Plots across the bins, per category and r_inj"""
     for cat in args.category:
         for r_inj in args.inject:
             key = rlabel(r_inj)
@@ -2235,7 +2041,7 @@ def plot_bins(reports, args):
                 plot_single_bins(by_bin, title, r_inj, args.threshold,
                                  args.metric, outbase + "_single_bins",
                                  args.pdf)
-            else:   # each bin has its own envelope: a block of rows each
+            else:
                 plot_rows([(style.BIN_LABEL.get(b, b), summary["members"])
                            for b, summary in by_bin.items()],
                           f"{title}, #mu_{{inj}} = {r_inj:g}",

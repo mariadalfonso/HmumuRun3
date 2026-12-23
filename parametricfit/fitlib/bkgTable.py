@@ -1,19 +1,8 @@
-"""
-bkgTable.py -- the Run 2 note's Table 6.13 from bkgFit.py's output; bkgFit.py
-redraws it after every bin it fits.
+"""The Run 2 note's Table 6.13 from bkgFit.py's output, redrawn after each bin.
 
-One row per BDT bin, one column per family: the shape degrees of freedom
-of the family's F-test pick (its free parameters, the normalisation aside)
-and the chi2/ndf of its background-only fit to the data sideband, as
-bkgFit.py computed it (110-120 and 130-150 GeV, low-count bins merged).
-A family with no order that passes the goodness of fit is "fails GOF",
-with the best p-value its orders reached; one not fitted in a bin is "-".
-The default member (pdfindex 0, lowest penalised NLL) has a blue cell.
-
-The rows are the bins of the BDT split in force with a
-Bkg_<tag>_params.json made with today's cut in the wsdir, so the table is
-complete once the last bin is fitted:
-<plotdir>/<cat>/bkg_table_<cat>_<year>.png.
+Per BDT bin and family: the free shape parameters of the F-test pick and its
+sideband chi2/ndf, or "fails GOF" with the best p-value reached. Blue: the
+default member (pdfindex 0). Output: <plotdir>/<cat>/bkg_table_<cat>_<year>.png
 """
 
 import os
@@ -23,13 +12,12 @@ import ROOT
 from . import bdtBins, config, style
 from . import pdfDefinitions as pdefs
 
-# pixel sizes of the drawn table
 ROW_PX, HEAD_PX, LABEL_PX, CELL_PX = 30, 34, 120, 196
 TOP_PX, BOTTOM_PX, SIDE_PX = 40, 58, 16
 TEXT_PX, SMALL_PX = 15, 13
 GRID_RGB = (190, 190, 190)
-BEST_RGB = (232, 240, 252)          # light blue behind the default member
-FAIL_RGB = (120, 120, 120)          # grey text: no order passes the GOF
+BEST_RGB = (232, 240, 252)  # the default member
+FAIL_RGB = (120, 120, 120)  # no order passes the GOF
 
 
 def bin_number(b):
@@ -38,9 +26,7 @@ def bin_number(b):
 
 
 def read_bins(wsdir, category, year):
-    """{bin: bkgFit.py record} for the BDT bins of the split in force
-    (bdtBins.SELMVA) that have a fit in wsdir made with today's cut: fits
-    of another split left in the same wsdir are not shown."""
+    """{bin: bkgFit.py record}, only fits made with today's BDT cuts"""
     recs = {}
     cuts = bdtBins.SELMVA.get(category, {})
     for b in sorted((b for b in cuts if b not in bdtBins.INCLUSIVE),
@@ -55,7 +41,6 @@ def read_bins(wsdir, category, year):
 
 
 def families(recs):
-    """The families any bin fitted, DEFAULT_FAMILIES first"""
     seen = {pdefs.FAMILY_OF[n] for r in recs.values() for n in
             list(r["candidates"]) + list(r.get("failed_fits", {}))
             if n in pdefs.FAMILY_OF}
@@ -65,7 +50,7 @@ def families(recs):
 
 
 def cell(rec, fam):
-    """(kind, text, plain): kind ok / best / fail / none"""
+    """(kind, text, plain text); kind: ok, best, fail or none"""
     pick = rec["family_choice"].get(fam)
     if pick:
         c = rec["candidates"][pick]
@@ -102,7 +87,7 @@ def draw(recs, fams, category, year, outbase, pdf):
 
     lat = style.latex(14, font=43, align=33)
     keep.append(lat)
-    # title band: the category and data, what the table is
+    # title
     lat.DrawLatex(X(w - SIDE_PX), Y(12), "%s %s (%.1f TeV)" % (
         category, year, style.SQRT_S_TEV))
     lat.SetTextAlign(13)
@@ -113,7 +98,7 @@ def draw(recs, fams, category, year, outbase, pdf):
 
     top = TOP_PX
     x0 = SIDE_PX
-    # header row
+    # header
     grid = ROOT.TColor.GetColor(*GRID_RGB)
     lat.SetTextAlign(22)
     lat.SetTextSize(TEXT_PX)
@@ -122,7 +107,6 @@ def draw(recs, fams, category, year, outbase, pdf):
     for k, fam in enumerate(fams):
         lat.DrawLatex(X(x0 + LABEL_PX + CELL_PX * (k + 0.5)),
                       Y(top + HEAD_PX / 2.0), f"#bf{{{header(fam)}}}")
-    # rows
     best_col = ROOT.TColor.GetColor(*BEST_RGB)
     fail_col = ROOT.TColor.GetColor(*FAIL_RGB)
     for i, b in enumerate(bins):
@@ -145,8 +129,6 @@ def draw(recs, fams, category, year, outbase, pdf):
             lat.SetTextSize(SMALL_PX if kind == "fail" else TEXT_PX)
             lat.DrawLatex(X(xl + CELL_PX / 2.0), yc, text)
     lat.SetTextColor(ROOT.kBlack)
-    # lines: under the header, between the label column and the cells,
-    # and the table's top and bottom
     ybot = top + HEAD_PX + ROW_PX * len(bins)
     xr = x0 + LABEL_PX + CELL_PX * len(fams)
     for y_px, width in ((top, 2), (top + HEAD_PX, 1), (ybot, 2)):
@@ -168,7 +150,6 @@ def draw(recs, fams, category, year, outbase, pdf):
         ln.SetLineStyle(3)
         ln.Draw()
         keep.append(ln)
-    # footnote
     rec = next(iter(recs.values()))
     prov = rec["provenance"]
     lat.SetTextAlign(13)
@@ -189,8 +170,7 @@ def draw(recs, fams, category, year, outbase, pdf):
 
 
 def write_table(wsdir, category, year, plotdir, pdf=False):
-    """Print and draw the table of every fitted bin; returns the PNG path,
-    or None if no BDT bin has a fit yet."""
+    """Print and draw the table. Returns the PNG path, None without a fit."""
     recs = read_bins(wsdir, category, year)
     if not recs:
         return None

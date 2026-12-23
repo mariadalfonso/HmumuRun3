@@ -1,37 +1,15 @@
-"""
-submitBias.py -- biasStudy.py on Slurm (SubMIT): a prepare job per bin,
-then one fit job per test (a Slurm array).
+"""biasStudy.py on Slurm (SubMIT), one fit job per (truth, fit function, bin).
 
     python submitBias.py -c ggHcat -b bdt0 bdt1 bdt2 bdt3 bdt4 -y Run3 \
         --carddir WS_Run3_5bins --outdir BIAS_5bins_v2 --ntoys 1000
 
-A test is one truth and one fit function in one bin (--mode single, the
-default), or one truth with the envelope floating (--mode envelope). Three
-stages, chained with Slurm dependencies:
+  1. prepare  one job per bin: workspace, r range, significances, toys
+  2. fit      one array task per test, once every prepare job succeeded
+  3. report   matrices and plots, once the array has ended
 
-  1. prepare  one job per bin: biasStudy.py --only prepare. The workspace,
-              the r range (Asimov), the expected significances and every
-              toy (GenerateOnly, in --toys-per-job chunks); no fits.
-  2. fit      one array task per test: biasStudy.py --only fit --truth I
-              --fit J (no --fit with --mode envelope). All --ntoys toys of
-              truth I, fitted with J (or the envelope). Starts when every
-              prepare job has succeeded.
-  3. report   one job: biasStudy.py --only report, the matrices and the
-              plots. Starts when the array has ended, however its tasks did.
-
-The tests come from each bin's Bkg_<tag>_params.json in --carddir: with
---members families the multipdf has one member per family_choice entry,
-so a bin with n families has n x n tests (n for --mode envelope). A task
-whose member does not exist exits at once.
-
-Everything is resumable as biasStudy.py is: a fit whose output exists is
-skipped, so submitting again redoes only what is missing (prepare reuses
-its toys). The job scripts, the task list and the Slurm logs go to
-<outdir>/slurm/. --dry-run writes them and prints the sbatch commands
-without submitting.
-
-Runs on the submit node in any environment (no ROOT needed); the jobs run
-biasStudy.py inside the Combine container (--container).
+Submitting again redoes only what is missing. Scripts and logs go to
+<outdir>/slurm/. --dry-run writes them and prints the sbatch commands. Needs no
+ROOT here; the jobs run in the Combine container (--container).
 """
 
 import argparse
@@ -48,7 +26,7 @@ BINDS = ["/work", "/ceph"]
 
 
 def members(carddir, tag, mode):
-    """How many members the bin's multipdf has, from bkgFit.py's JSON"""
+    """Number of members of the bin's multipdf, from bkgFit.py's JSON"""
     rec = config.read_json(os.path.join(carddir, f"Bkg_{tag}_params.json"),
                            missing="run bkgFit.py (and buildWorkspace.py) "
                                    "for this bin first")
@@ -56,9 +34,8 @@ def members(carddir, tag, mode):
 
 
 def bias_args(args, cats, bins):
-    """The biasStudy.py options every stage shares, shell-quoted; `cats`
-    and `bins` go in as given, so a job's shell variables ("$CAT") stay
-    unquoted and expand there."""
+    """The biasStudy.py options every stage shares, quoted except `cats` and
+    `bins`, which may be shell variables"""
     out = ["--mode", args.mode, "-y", args.year, "--carddir", args.carddir, "--outdir", args.outdir,
            "--inject", *("%g" % r for r in args.inject),
            "--ntoys", str(args.ntoys), "--toys-per-job",
@@ -75,8 +52,7 @@ def bias_args(args, cats, bins):
 
 
 def in_container(opts, args, tail=""):
-    """The shell lines that run biasStudy.py `opts` (a string) from
-    parametricfit/ inside the Combine container"""
+    """Shell lines that run biasStudy.py `opts` in the Combine container"""
     binds = " ".join(f"-B {b}" for b in BINDS)
     return [f"cd {shlex.quote(HERE)}",
             f"singularity exec --cleanenv {binds} "
@@ -85,7 +61,7 @@ def in_container(opts, args, tail=""):
 
 
 def script(path, name, logs, args, body, time, cpus=1, array=None):
-    """Write an sbatch script; returns its path"""
+    """Write an sbatch script; returns its path."""
     lines = ["#!/bin/bash",
              f"#SBATCH --job-name={name}",
              f"#SBATCH --partition={args.partition}",
@@ -105,7 +81,7 @@ def script(path, name, logs, args, body, time, cpus=1, array=None):
 
 
 def sbatch(path, args, after=None):
-    """Submit; returns the job id (a placeholder with --dry-run)"""
+    """Submit; returns the job id (a placeholder with --dry-run)."""
     cmd = ["sbatch", "--parsable"]
     if after:
         cmd.append(f"--dependency={after}")
@@ -159,7 +135,7 @@ def main():
                     help="write the scripts, print the sbatch commands, "
                          "submit nothing")
     args = ap.parse_args()
-    # absolute, from parametricfit/ (where the jobs run), as biasStudy.py
+    # relative to parametricfit/, where the jobs run
     args.carddir = os.path.join(HERE, args.carddir
                                 or config.default_wsdir(args.year))
     args.outdir = os.path.join(HERE, args.outdir)
@@ -169,7 +145,6 @@ def main():
     slurm = os.path.join(args.outdir, "slurm")
     logs = os.path.join(slurm, "logs")
     os.makedirs(logs, exist_ok=True)
-    # the tests
     tasks = []
     for cat in args.category:
         for b in args.bins:
@@ -183,7 +158,6 @@ def main():
     print(f"{len(tasks)} test(s) over {len(args.category) * len(args.bins)} "
           f"bin(s), {args.ntoys} toys each; task list {task_file}")
 
-    # 1. prepare, one job per bin
     prep_ids = []
     for cat in args.category:
         for b in args.bins:
@@ -195,7 +169,6 @@ def main():
                           args.time_prepare, cpus=args.prepare_cpus)
             prep_ids.append(sbatch(path, args))
 
-    # 2. fit, one array task per test
     body = [f'read CAT BIN I J <<< "$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" '
             f'{shlex.quote(task_file)})"',
             'FITOPT=""',
@@ -209,7 +182,6 @@ def main():
                   body, args.time_fit, array=array)
     fit_id = sbatch(path, args, after="afterok:" + ":".join(prep_ids))
 
-    # 3. report
     if not args.no_report:
         path = script(os.path.join(slurm, "report.sh"), "bias_report", logs,
                       args, in_container(bias_args(args, args.category,

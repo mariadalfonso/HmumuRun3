@@ -1,17 +1,8 @@
-"""
-bdtBins.py -- the BDT-bin cuts of every category (SELMVA), and the check
-that a fit output was made with the cuts in force now. No ROOT here;
-prepareFits re-exports SELMVA and get_selection.
+"""The BDT-bin cuts (SELMVA), and the check that a fit was made with them.
 
-The cuts of a category are those of fitlib/bdt_bins.json (written by
-optimizeBins.py --apply; it replaces the category's whole entry) if it
-lists the category, else SELMVA_DEFAULT; SELMVA_SOURCE says which. The
-bins file is tracked in git: commit it with the change of cuts and rerun
-the chain.
-
-Every fit writes provenance["selection"] (and "selection_source");
-check_selection() stops if that differs from the cut in force, so files
-made with other cuts are never combined by mistake.
+A category's cuts come from fitlib/bdt_bins.json (optimizeBins.py --apply;
+commit it) if listed there, else from SELMVA_DEFAULT. Every fit records its
+cut, and check_selection() stops on a different one.
 """
 
 import json
@@ -20,8 +11,7 @@ import os
 BINS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "bdt_bins.json")
 
-# {category: {bin: cut}} when fitlib/bdt_bins.json does not list the
-# category. VLcat: 1 W->e; 2 Z->ee; 3 W->mu; 4 Z->mumu
+# VLcat: 1 W->e; 2 Z->ee; 3 W->mu; 4 Z->mumu
 SELMVA_DEFAULT = {
     "ggHcat":  {"bdt2":"discrMVA>=0.78", "bdt1":"discrMVA>=0.5 && discrMVA<0.78",
                 "bdt0":"discrMVA<0.5",   "incl":"true", "":"true"},
@@ -37,9 +27,8 @@ SELMVA_DEFAULT = {
                 "bdt0":"discrMVA<0.50",  "incl":"true", "":"true"},
     "TTHcat":  {"bdt2":"discrMVA>=0.94", "bdt1":"discrMVA>=0.78 && discrMVA<0.94",
                 "bdt0":"discrMVA<0.78",  "incl":"true", "":"true"},
-    # TODO: thresholds NOT synced. analysis/FITS has bdt2 >= 0.58 and
-    # bdt1 "discrMVA>=0.58 && discrMVA<0.36", which is empty -- keep the old
-    # two-bin split until those are fixed there.
+    # TODO: not synced. analysis/FITS has bdt2 >= 0.58 and an empty bdt1
+    # (>= 0.58 && < 0.36); two bins until that is fixed.
     "TTLcat":  {"bdt1":"discrMVA>=0.54", "bdt0":"discrMVA<0.54",
                 "incl":"true", "":"true"},
 }
@@ -47,7 +36,7 @@ INCLUSIVE = {"incl": "true", "": "true"}
 
 
 def read_bins_file(path=BINS_FILE):
-    """{category: entry} of the bins file, {} if there is none."""
+    """{category: entry}, {} without the file"""
     if not os.path.isfile(path):
         return {}
     with open(path) as fh:
@@ -68,7 +57,7 @@ SELMVA, SELMVA_SOURCE = _load()
 
 
 def get_selection(category, binMVA):
-    """Return the RDataFrame filter string for a (category, BDT bin)."""
+    """The RDataFrame filter of a (category, BDT bin)"""
     if category not in SELMVA:
         raise ValueError(f"Unknown category {category}")
     cuts = SELMVA[category]
@@ -80,14 +69,12 @@ def get_selection(category, binMVA):
 
 
 def selection_record(category, binMVA):
-    """The provenance fields a fit output records."""
     return {"selection": get_selection(category, binMVA or ""),
             "selection_source": SELMVA_SOURCE.get(category)}
 
 
 def check_selection(prov, category, binMVA, what):
-    """Stop if `what` (a fit output's provenance) was made with another cut
-    than the one in force."""
+    """Stop if `what` was made with another cut than the one in force."""
     cur = get_selection(category, binMVA or "")
     rec = prov.get("selection")
     if rec != cur:

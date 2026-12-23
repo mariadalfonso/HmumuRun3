@@ -1,47 +1,19 @@
-"""
-corePdfFit.py -- fit the Run 2 core-PDF (Sec. 6.4.2 of the note) to the
-sidebands of all BDT bins of a category at once.
+"""Fit the Run 2 core-PDF (Sec. 6.4.2; backgroundModel/corePdf.py) to the
+sidebands of all BDT bins at once. In conda, after bkgFit.py.
 
     python corePdfFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
     python corePdfFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --smf-order 3 3 2
 
-The model (fitlib/backgroundModel/corePdf.py): one of three cores (BWZRedux, FEWZ x
-Bernstein, S-exponential; 3 parameters each) shared by all bins, times
-each bin's own Bernstein shape modifier (SMF). Every fit is simultaneous:
-the sum of the bins' masked sideband NLLs, the core parameters common.
+  1. each core alone on the summed sidebands, for its start
+  2. per core, each bin's SMF order by F-test, from --smf-min-order to
+     --smf-max-order; a bin gets the highest order any core asked for.
+     --smf-order fixes the orders instead (one, or one per bin)
+  3. every core at those orders. The converged ones, by NLL, are the shared
+     envelope; the best gives the yields
 
-  1. each core alone on the summed sidebands: its start
-  2. the SMF orders, by F-test, per core: every bin starts at
-     --smf-min-order (1, as the note); bin by bin the order goes up while
-     2 dNLL gives p < bkgFit.F_THRESHOLD for the extra parameter, and
-     stops at the first step that does not or that fails to converge.
-     Each step starts from the order below raised by degree elevation,
-     so 2 dNLL >= 0. A bin then gets the highest order any core asked
-     for, so all members of its multipdf have the same parameters.
-     --smf-order fixes the orders instead (one for all bins, or one per
-     bin in the order of -b); --smf-max-order (4) caps the F-test.
-  3. every core at those orders; per bin, the sideband chi2 and the
-     fraction of the PDF in the sideband, which extrapolates the yield
-     as in bkgFit.py
-
-The note chose its orders (3 in ggH-cat0 and cat1, 2 elsewhere) with the
-bias study: biasStudy.py --mode core checks this choice, and --smf-order
-raises a bin that fails.
-
-A core whose fit does not converge is left out (status 1, a forced
-positive-definite Hessian, counts as converged; --strict-status keeps 0
-only). The others, by total NLL (no penalty: same parameters), are the
-shared envelope; the best is index 0 and gives every bin's yield.
-
-Runs in conda after bkgFit.py (it reads <wsdir>/Bkg_<tag>_data.root and
-Bkg_<tag>_params.json) and writes, per bin,
-
-    <wsdir>/Bkg_<tag>_core_params.json   the shared core, this bin's SMF,
-                                         the yield, for makeWorkspaces.py
-    <plotdir>/<cat>/core_<tag>_envelope.png
-
-then buildWorkspace.py --members core makes the cards, and
-biasStudy.py --mode core runs the note's bias test on them.
+Writes per bin <wsdir>/Bkg_<tag>_core_params.json and
+<plotdir>/<cat>/core_<tag>_envelope.png. Next: buildWorkspace.py --members core
+and biasStudy.py --mode core.
 """
 
 import argparse
@@ -57,7 +29,7 @@ from fitlib import pdfDefinitions as pdefs
 
 
 def load_bin(args, b, x):
-    """The data of one bin, as bkgFit.py wrote it."""
+    """The data of one bin, from bkgFit.py"""
     tag = f"{args.category}_{b}_{args.year}"
     rec = config.read_json(os.path.join(args.wsdir, f"Bkg_{tag}_params.json"),
                            missing="run bkgFit.py for this bin first")
@@ -78,13 +50,9 @@ def load_bin(args, b, x):
                                      ROOT.RooArgList(x), h)}
 
 
-# Minuit status 1 (bkgFit.ACCEPT_STATUS) comes by construction here: a tilt
-# of the shared core mimics the same tilt in every SMF, so the Hessian is
-# near-singular, but the minimum is intact.
 def minimize(nll, accept=bkgFit.ACCEPT_STATUS):
-    """Migrad twice, then Hesse, with strategy 1 (the FEWZ core costs ~13
-    ms per NLL call; strategy 2 would triple the time for the same
-    minimum); if the status is not accepted, again with strategy 2."""
+    """Migrad twice, then Hesse, with strategy 1; with 2 if that fails.
+    Status 1 is expected: a tilt of the core mimics one in every SMF."""
     m = ROOT.RooMinimizer(nll)
     m.setMinimizerType("Minuit2")
     m.setPrintLevel(-1)
@@ -101,8 +69,7 @@ def minimize(nll, accept=bkgFit.ACCEPT_STATUS):
 
 
 def seed_core(core, args, x, sb_range, h_sum):
-    """The start of a core: the core alone on the summed sidebands.
-    Returns {core parameter name: value}, named as the shared core's."""
+    """{core parameter: value} of the core alone on the summed sidebands"""
     data_sum = ROOT.RooDataHist(f"datahist_sum_{core}", "sum",
                                 ROOT.RooArgList(x), h_sum)
     ctag = corePdf.core_tag(args.category, args.year)
@@ -113,9 +80,8 @@ def seed_core(core, args, x, sb_range, h_sum):
 
 
 def fit_core(core, args, x, bins, sb_range, orders, start):
-    """The simultaneous fit of one core across the bins, bin b with an SMF
-    of order orders[b], from the parameter values in `start` (by name;
-    parameters not in it keep their defaults)."""
+    """Fit one core across the bins, SMF orders `orders`, from `start` (by
+    name; the others at their defaults)."""
     core_pdf, ckeep = corePdf.create_core(x, args.category, args.year, core)
     members, nlls, keep = {}, ROOT.RooArgList(), [core_pdf, ckeep]
     for bd in bins:
@@ -139,7 +105,6 @@ def fit_core(core, args, x, bins, sb_range, orders, start):
            "values": {v.GetName(): v.getVal() for v in pars},
            "core_params": bkgFit.param_record(ckeep["params"]), "bins": {},
            "keep": keep + [total, res, members]}
-    # per bin: sideband fraction, yield, chi2
     nset = ROOT.RooArgSet(x)
     for bd in bins:
         mem = members[bd["bin"]]
@@ -157,9 +122,7 @@ def fit_core(core, args, x, bins, sb_range, orders, start):
 
 
 def elevate(values, core, tag, n, m):
-    """`values` with the SMF of (core, bin tag) raised from order n to m by
-    Bernstein degree elevation (bwz.elevate): the same function, so the
-    higher order starts exactly where the lower one ended."""
+    """`values` with one bin's SMF raised from order n to m, same shape"""
     out = dict(values)
     name = "smf_{}_c{{}}_{}".format(core, tag)
     for order in range(n, m):
@@ -171,13 +134,8 @@ def elevate(values, core, tag, n, m):
 
 
 def smf_ftest(core, args, x, bins, sb_range, start):
-    """The SMF orders of one core by F-test, as bkgFit.py chooses a
-    family's order: every bin starts at --smf-min-order; bin by bin, the
-    order goes up by one while 2 dNLL of the simultaneous fit gives
-    p < F_THRESHOLD for the one extra parameter, and stops at the first
-    step that does not (or does not converge). The other bins keep their
-    orders meanwhile; the core is refitted at every step.
-    Returns (orders, steps, the last accepted fit)."""
+    """One core's SMF orders by F-test, bin by bin, the core refitted at every
+    step. Returns (orders, steps, the last accepted fit)."""
     orders = {bd["bin"]: args.smf_min_order for bd in bins}
     cur = fit_core(core, args, x, bins, sb_range, orders, start)
     steps = []
@@ -267,14 +225,12 @@ def main():
           f"\ncores    : {', '.join(args.cores)}, shared as {ctag}\n"
           f"index    : {corePdf.index_name(args.category, args.year)}")
 
-    # ---- the start of every core: alone on the summed sidebands ---------
     starts = {}
     for core in args.cores:
         starts[core], st = seed_core(core, args, x, sb_range, h_sum)
         if st != 0:
             print(f"  note: {core} alone on the summed bins: status {st}")
 
-    # ---- the SMF orders -------------------------------------------------
     ftests = {}
     if args.smf_order is not None:
         orders = dict(zip(args.bins, args.smf_order))
@@ -310,21 +266,18 @@ def main():
                                                  for b, n in o.items()))
         if not picks:
             raise SystemExit("no core converged at the lowest SMF order")
-        # one order per bin for every core: each member of a bin's multipdf
-        # then has the same parameters (no penalty needed, as in the note),
-        # and no core is left with less freedom than it asked for
+        # same orders for every core: no penalty needed between them
         orders = {b: max(o[b] for o in picks.values()) for b in args.bins}
         print("SMF orders: " + ", ".join(f"{b} {n}" for b, n in orders.items())
               + " (per bin, the highest any core needs)")
 
-    # ---- every core at those orders -------------------------------------
     fits = {}
     print(f"\n{'core':<11}{'status':>7}{'edm':>10}{'total NLL':>16}   "
           + "  ".join(f"{bd['bin']} chi2/ndf (p)" for bd in bins))
     for core in args.cores:
         start = dict(starts[core])
         prev = ftests.get(core)
-        if prev is not None:      # from the core's own F-test choice
+        if prev is not None:
             mine = {b: args.smf_min_order for b in args.bins}
             for st in prev:
                 if st.get("justified"):

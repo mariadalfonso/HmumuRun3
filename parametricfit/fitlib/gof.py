@@ -1,38 +1,23 @@
-"""
-gof.py -- the binned chi2 goodness of fit, of bkgFit.py (sidebands vs data),
-mcCoreFit.py (full window vs the background MC) and, in the second half,
-of the bias study's toy fits.
+"""The binned chi2 goodness of fit: of the fits (bkgFit.py, mcCoreFit.py) and,
+below, of the bias study's toy fits.
 """
 
 import math
 
 import ROOT
 
-# Goodness of fit: keep a candidate whose chi2 p-value exceeds this.
+# a candidate is kept if its chi2 p-value exceeds this
 GOF_THRESHOLD = 0.01
 
-# content/sqrt(sum err^2) a chi2 bin must reach; bins below it are merged
-# with their neighbours first, or the sparse 130-150 tail gives residuals
-# that are not chi2-distributed. For weighted MC it is sqrt(N_eff): ~9
-# effective entries per bin. 0 disables merging.
+# bins below this content/sqrt(sum err^2) are merged with their neighbours:
+# sparse ones are not chi2-distributed. 0 disables merging.
 CHI2_MIN_BIN_SIGNIFICANCE = 3.0
 
 
 def merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi, threshold):
-    """Merge low-significance bins, then chi2 over what is left.
-
-      * Bins are accumulated until data/sqrt(sum err^2) reaches
-        `threshold`, then emitted as one merged bin, so no chi2 bin is
-        built from a handful of events.
-      * The blinded window SPLITS the histogram into segments and merging
-        never spans it -- otherwise a bin from the low sideband could be
-        merged with one from the high sideband, 20 GeV away.
-      * A leftover at the end of a segment that does not reach the
-        threshold is merged BACKWARDS into the previous bin of that same
-        segment, rather than emitted under-populated or dropped.
-
-    Returns (chi2, n_merged_bins).
-    """
+    """(chi2, number of merged bins). Bins are accumulated until they reach
+    `threshold`, never across the blinded window; a leftover at the end of a
+    segment joins the bin before it."""
     bins = []                      # (data, pdf, err2)
     cur = [0.0, 0.0, 0.0]
     segment_start = 0
@@ -89,8 +74,7 @@ def merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi, threshold):
 def chi2_test(h_data, h_pdf, blind_lo, blind_hi, nfree,
               threshold=CHI2_MIN_BIN_SIGNIFICANCE):
     """merge_chi2_bins, with ndf = merged bins - nfree and the p-value
-    (0 without a degree of freedom). Returns {chi2, ndf, chi2_ndf, pvalue,
-    n_bins}."""
+    (0 without a degree of freedom)"""
     chi2, nbins = merge_chi2_bins(h_data, h_pdf, blind_lo, blind_hi,
                                   threshold)
     ndf = nbins - nfree
@@ -101,9 +85,7 @@ def chi2_test(h_data, h_pdf, blind_lo, blind_hi, nfree,
 
 
 def pdf_histogram(x, h_data, pdf, norm, name):
-    """Expectation per bin on h_data's binning, as a TH1 for the merge:
-    norm * pdf.getVal(x) * binwidth at each bin centre, pdf normalised
-    over x's full window. x's value is restored."""
+    """norm * pdf at each bin centre * bin width, on h_data's binning"""
     h = h_data.Clone(name)
     h.SetDirectory(0)
     h.Reset()
@@ -117,32 +99,19 @@ def pdf_histogram(x, h_data, pdf, norm, name):
     return h
 
 
-# ---------------------------------------------------------------------------
-# The bias study's toy fits (biasStudy.py, biasDiagnose.py): the S+B
-# expectation at the fit's best point against the toy, over the full window.
-#
-# biasStudy.py --mode single runs each toy fit with Combine's
-# --trackParameters on the fit's floating parameters, so the best-fit row of
-# the fit file holds the point; the workspace (RooMultiPdfs: needs the
-# Combine library) is set to it toy by toy.
-#
-#     ndf = merged bins - (free parameters + 1 for r)
-#
-# the free parameters being the fit function's shape parameters and the
-# background normalisation; the constrained nuisances (muon scale and
-# resolution) float too but are not counted, their constraint holds them.
-# ---------------------------------------------------------------------------
-BIN_GEV = 1.0           # chi2 bins (bkgFit.py's are 0.1 GeV); both merged
-                        # by significance
-NSUB = 5                # expectation: midpoints of NSUB slices per bin
+# ---- the bias study's toy fits
+
+# The S+B expectation at Combine's best fit (its --trackParameters branches)
+# against the toy, over the full window. ndf = merged bins - (free shape
+# parameters + background norm + r); constrained nuisances are not counted.
+BIN_GEV = 1.0  # chi2 bins, merged as above
+NSUB = 5  # slices per bin for the expectation
 TRACKED = "trackedParam_"
 Q_BEST = -1.0           # quantileExpected of the best-fit row
 
 
 def find_add(pdf, multi):
-    """The extended RooAddPdf with a term that holds `multi`, under pdf
-    (a RooSimultaneous of one channel, a RooProdPdf with the constraints,
-    or the RooAddPdf itself)."""
+    """The extended RooAddPdf under pdf with a term that holds `multi`"""
     return next((add for add in channel_adds(pdf)
                  if any(p.dependsOn(multi) for p in add.pdfList())), None)
 
@@ -150,11 +119,7 @@ def find_add(pdf, multi):
 class Channel:
     """The S+B expectation of one channel per chi2 bin.
 
-    x      the observable
-    terms  [(pdf, yield)] of the channel's extended S+B RooAddPdf
-    vars   every RooRealVar of the workspace, by name
-    edges  the chi2 bin edges, BIN_GEV wide across x's range
-    """
+    terms: [(pdf, yield)]; vars: the workspace's RooRealVars by name"""
 
     def __init__(self, x, add, variables):
         self.x = x
@@ -168,7 +133,7 @@ class Channel:
         self.grid = [lo + (k + 0.5) * self.step for k in range(n * NSUB)]
 
     def set_point(self, values):
-        """Set the named parameters (those the workspace has)."""
+        """Set the parameters the workspace has."""
         for name, val in values.items():
             v = self.vars.get(name)
             if v is not None:
@@ -186,14 +151,11 @@ class Channel:
                 for b in range(len(self.edges) - 1)]
 
     def binned(self, data, name="h_toy"):
-        """The data (a RooDataSet or RooDataHist) in the chi2 bins, with
-        sqrt(N) errors."""
         return binned(data, self.x, self.edges, name)
 
 
 def binned(data, x, edges, name):
-    """The data (a RooDataSet or RooDataHist) in x, as a TH1D with the
-    uniform bins of `edges` and sqrt(N) errors."""
+    """A RooDataSet or RooDataHist as a TH1D with sqrt(N) errors"""
     h = ROOT.TH1D(name, "", len(edges) - 1, edges[0], edges[-1])
     h.SetDirectory(0)
     xname = x.GetName()
@@ -206,9 +168,7 @@ def binned(data, x, edges, name):
 
 
 def chi2_pvalue(h_data, expected, npar, threshold=None):
-    """(chi2, ndf, p) of the data against the expectation per bin, bins
-    merged as bkgFit.py merges them (no blinded window: the toy fit sees
-    every bin)."""
+    """(chi2, ndf, p) of the data against the expectation per bin"""
     threshold = (CHI2_MIN_BIN_SIGNIFICANCE if threshold is None
                  else threshold)
     h_exp = h_data.Clone(h_data.GetName() + "_exp")
@@ -220,9 +180,8 @@ def chi2_pvalue(h_data, expected, npar, threshold=None):
 
 
 def read_tracked(path, names):
-    """{iToy: {name: value, "r": r}} at the best fit of each toy of a
-    Combine fit file written with --trackParameters `names`. Returns None
-    if the file has none of those branches (a fit made without them)."""
+    """{iToy: {name: value, "r": r}} at each toy's best fit in a Combine fit
+    file; None if it was written without --trackParameters"""
     out = {}
     f = ROOT.TFile.Open(path)
     if not f or f.IsZombie():
@@ -246,8 +205,7 @@ def read_tracked(path, names):
 
 
 def toys_gof(channel, toys_path, rows, npar):
-    """{iToy: (chi2, ndf, p)} for the toys of toys_path at the points
-    `rows` (read_tracked)."""
+    """{iToy: (chi2, ndf, p)} at the points `rows` (read_tracked)"""
     out = {}
     f = ROOT.TFile.Open(toys_path)
     if not f or f.IsZombie():
@@ -264,7 +222,6 @@ def toys_gof(channel, toys_path, rows, npar):
 
 
 def median(v):
-    """The median of v, nan if empty."""
     s = sorted(v)
     n = len(s)
     if n == 0:
@@ -273,8 +230,7 @@ def median(v):
 
 
 def summarize_p(pvalues, threshold=GOF_THRESHOLD):
-    """The p-values of one cell's toys: their number, median and the
-    fraction above the goodness-of-fit threshold."""
+    """Number, median and passing fraction of one cell's p-values"""
     ps = list(pvalues)
     n = len(ps)
     if not n:
@@ -283,16 +239,13 @@ def summarize_p(pvalues, threshold=GOF_THRESHOLD):
             "frac_pass": sum(1 for p in ps if p > threshold) / float(n)}
 
 
-# ---------------------------------------------------------------------------
-# the lowest r the fits may reach
-# ---------------------------------------------------------------------------
+# ---- the lowest r the fits may reach
 
 FLOOR_STEP_GEV = 0.05   # grid the S+B >= 0 limit is found on
 
 
 def channel_adds(pdf):
-    """Every channel's extended S+B RooAddPdf under pdf (model_s: a
-    RooSimultaneous of channels, or one channel with its constraints)."""
+    """Every channel's extended S+B RooAddPdf under pdf"""
     if (pdf.InheritsFrom("RooAddPdf")
             and pdf.coefList().getSize() == pdf.pdfList().getSize()):
         return [pdf]
@@ -309,12 +262,9 @@ def channel_adds(pdf):
 
 
 def r_floor(w, poi="r"):
-    """The lowest r at which S + B stays >= 0 everywhere: -min of B(x) /
-    S(x) over the channels and x, S the signal at r = 1 (the terms whose
-    yield depends on r) and B the rest, every RooMultiPdf member in turn,
-    all at the workspace's (pre-fit) values. None if there is no signal.
-    Below it a fit meets a negative expectation: the likelihood is not
-    defined there."""
+    """The lowest r at which S + B >= 0 everywhere (below it the likelihood
+    is undefined): -min of B(x)/S(x) over channels, x and RooMultiPdf members,
+    at the workspace's values. None without a signal."""
     r = w.var(poi)
     model = w.pdf("model_s")
     obs = w.set("observables")
@@ -345,7 +295,6 @@ def r_floor(w, poi="r"):
             x.setVal(v)
             s_of.append(sum(c.getVal() * p.getVal(nset) for p, c in sig))
         smax = max(s_of)
-        # each background term as itself, or each member of a RooMultiPdf
         choices = [[p] if not p.InheritsFrom("RooMultiPdf") else
                    [p.getPdf(i) for i in range(p.getNumPdfs())]
                    for p, _ in bkg]

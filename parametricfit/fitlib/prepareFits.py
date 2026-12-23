@@ -1,5 +1,4 @@
-"""prepareFits.py -- the input mass histograms (data, signal and background
-MC), the eras of each year and their luminosities."""
+"""The input mass histograms, the eras of each year and their luminosities."""
 import getpass
 import glob
 import os
@@ -13,12 +12,9 @@ RDataFrame = ROOT.RDataFrame
 ROOT.gStyle.SetOptStat(0)
 ROOT.gROOT.SetBatch()
 
-# Integrated luminosity in fb^-1, keyed by concrete era (bare, no underscore).
-# Composite years (2022, 2023, Run3) are NOT listed: get_lumi() sums their
-# eras via the same year groups used for the file lookup.
+# fb^-1 per era; get_lumi() sums them for 2022, 2023, Run3.
 # TODO: check the correct Run 3 lumi
 LUMIS = {
-    # Run 2
     '12016': 19.52,  # APV (B-F for 2016 pre)
     '22016': 16.80,  # postVFP
     '2016': 35.9,
@@ -26,9 +22,8 @@ LUMIS = {
     '12017': 7.7,    # (F for 2017) for VBF
     '2018': 59.70,
     '12018': 39.54,
-    'all': 86.92,    # 19.52 + 7.7 + 59.70
+    'all': 86.92,
     'Run2': 138.,
-    # Run 3
     '12022': 7.99,   # C-D
     '22022': 26.68,  # E, F, G
     '12023': 17.96,  # C
@@ -38,53 +33,39 @@ LUMIS = {
     '2026': 25.31,   # C, B
 }
 
-# ---------------------------------------------------------------------------
-# shared configuration and helpers
-# ---------------------------------------------------------------------------
 
-# the BDT-bin cuts, re-exported from bdtBins.py
 from .bdtBins import (SELMVA, SELMVA_SOURCE, get_selection,  # noqa: F401
                       selection_record)
 
-# production mode -> file tag(s)
+# production mode -> file tags
 SIGNAL_TAGS = {
-    "ggH": ["11"],              # ggH
-    "qqH": ["10"],              # VBF
-    "VH":  ["12", "13", "14"],  # VH
+    "ggH": ["11"],
+    "qqH": ["10"],  # VBF
+    "VH":  ["12", "13", "14"],
     "ttH": ["15"],              # TTL
 }
 
-# data file tags, keyed by year
 DATA_TAGS = {
     "12022": ["-11", "-13", "-14"],
     "22022": ["-15", "-16", "-17"],
     "12023": ["-23", "-24"],
     "22023": ["-31", "-32"],
-    "2024" : [str(i) for i in range(-41, -55, -1)],  # -41 ... -54
-    "2025" : [str(i) for i in range(-61, -73, -1)],  # -61 ... -72
-    "2026" : [str(i) for i in range(-81, -89, -1)],  # -81 ... -88
+    "2024" : [str(i) for i in range(-41, -55, -1)],
+    "2025" : [str(i) for i in range(-61, -73, -1)],
+    "2026" : [str(i) for i in range(-81, -89, -1)],
 }
 
-# background MC for the frozen-core fit (mcCoreFit.py --all-bkg-mc), file
-# tags per MC era ("*" = every era without its own entry); datasets as in
-# analysis/config/samples.yaml. Non-overlapping samples only, so the
-# weighted sum is the background. The Drell-Yan samples carry a generator
-# filter 105 < m_mumu < 160 GeV, around the 110-150 window, so nearly all
-# their events are in it (the MLL-50 samples spend most on the Z peak);
-# the 103 vs 109 shapes agree across 110-150, the 160 edge only shows above
-# 150. NOT used, because they overlap the samples below:
-#   DY QCD  100, 103 (MLL-50 inclusive), 108, 110 (powheg MLL-50to120 /
-#           120to200), 111-113, 119-121 (jet-binned), 114-117, 122-125
-#           (pT-binned), 126-128 (MiNNLO: never used for DY)
-#   DY EWK  VBF: 101 (inclusive 2L2J); ggH: 98 (not in the ggH lists);
-#           99 (M2Mu-105to160 with M2J > 120, pythia8)
-#   tt      141-149 (other generators, tune / hdamp variations)
-#   VV      207-212 (amcatnlo, overlap the powheg set)
+# Background MC (mcCoreFit.py), file tags per era ("*": every other era),
+# names in analysis/config/samples.yaml. DY: 105 < m_mumu < 160 GeV filtered
+# samples. Left out because they overlap these:
+#   DY QCD  100, 103, 108, 110-117, 119-128
+#   DY EWK  VBF: 101; ggH: 98, 99
+#   tt      141-149
+#   VV      207-212
 _DY_QCD = {
     # DYto2Mu-2Jets MLL-105to160 + DYto2Tau-2Jets MLL-50, amcatnloFXFX
     "2024": ["109", "104"],
-    # DYto2Mu-2Jets MLL-105to160, amcatnloFXFX; no tautau sample for
-    # 2022-23 in the lists -- negligible at 110-150
+    # DYto2Mu-2Jets MLL-105to160 (no tautau sample; negligible)
     "*":    ["109"],
 }
 _DY_EWK = {
@@ -103,16 +84,13 @@ BKG_MC_TAGS = {
     for cat, ewk in _DY_EWK.items()
 }
 
-# the Drell-Yan subset, mcCoreFit.py's default. VBF keeps the EWK Z
-# (vector-boson fusion Z, the irreducible VBF-like DY); in ggH it is
-# negligible and left with the rest.
+# Drell-Yan only, mcCoreFit.py's default; VBF includes the EWK Z
 BKG_DY_TAGS = {
     "ggHcat": dict(_DY_QCD),
     "VBFcat": {era: dy + _DY_EWK["VBFcat"] for era, dy in _DY_QCD.items()},
 }
 
-# Composite years expand into the concrete eras whose snapshots exist on disk.
-# Any year not listed here is used as-is (e.g. '2024' -> ['2024']).
+# composite years -> eras
 RUN3_SIGNAL_ERAS = ["12022", "22022", "12023", "22023", "2024"]
 RUN3_DATA_ERAS   = RUN3_SIGNAL_ERAS + ["2025", "2026"]
 
@@ -123,31 +101,24 @@ _COMMON_YEAR_GROUPS = {
 SIGNAL_YEAR_GROUPS = {**_COMMON_YEAR_GROUPS, "Run3": RUN3_SIGNAL_ERAS}
 DATA_YEAR_GROUPS   = {**_COMMON_YEAR_GROUPS, "Run3": RUN3_DATA_ERAS}
 
-# Eras with no signal MC of their own, mapped to the MC era whose signal yield
-# per fb^-1 they borrow (same detector configuration and NanoAOD version).
-# Only the YIELD is extrapolated: the signal shape is fitted on the MC eras.
+# eras without signal MC borrow this era's yield per fb^-1 (shape not
+# extrapolated)
 SIGNAL_PROXY = {"2025": "2024", "2026": "2024"}
 
 
 def normalize_year(year):
-    """'Run3', 2022, '_2022' -> 'Run3', '2022', '2022' (bare, idempotent)."""
+    """'Run3', 2022, '_2022' -> 'Run3', '2022', '2022'"""
     return str(year).lstrip('_')
 
 
 def expand_year(year, groups):
-    """Return the list of concrete eras for a requested year."""
     year = normalize_year(year)
     return list(groups.get(year, [year]))
 
 
 def signal_yield_scales(year):
-    """{MC era: factor} that turns each MC era's signal yield into its share
-    of the yield for the FULL requested year, i.e. the same eras as the data.
-
-    An era with its own MC contributes 1 to itself; an era in SIGNAL_PROXY
-    adds L_era / L_proxy to its proxy. So Run3 -> the 2022 and 2023 eras x 1,
-    and 2024 x (L2024 + L2025 + L2026) / L2024; '2025' -> 2024 x L2025/L2024.
-    """
+    """{MC era: factor}, from each MC era's signal yield to its share of the
+    full requested year: 1, plus L_era / L_proxy per era in SIGNAL_PROXY."""
     scales = {}
     for era in expand_year(year, DATA_YEAR_GROUPS):
         mc = SIGNAL_PROXY.get(era, era)
@@ -160,12 +131,8 @@ def signal_yield_scales(year):
 
 
 def get_lumi(year, groups=SIGNAL_YEAR_GROUPS):
-    """Integrated luminosity (fb^-1) for a requested year.
-
-    Summed over the same eras the file lookup uses, so the label always
-    matches the files that were read. Pass DATA_YEAR_GROUPS for data.
-    Returns 0.0 if any era is missing from LUMIS.
-    """
+    """fb^-1 summed over the year's eras (DATA_YEAR_GROUPS for data); 0 if one
+    is missing from LUMIS."""
     year = normalize_year(year)
     if year in LUMIS and year not in groups:
         return LUMIS[year]
@@ -178,17 +145,12 @@ def get_lumi(year, groups=SIGNAL_YEAR_GROUPS):
 
 
 def _snapshot_path(dirLOCAL_, tag, era, category):
-    """Build the snapshot path for one file tag in one concrete era."""
     return f"{dirLOCAL_}snapshot_mc_{tag}_{era}_{category}.root"
 
 
 def _collect_files(tags_per_era, category, rootfiles_dir):
-    """tags_per_era: iterable of (era, [tags]).
-
-    Strict: every (era, tag) must yield at least one readable file with the
-    tree. Otherwise raise, so a partially loaded year can never be fit and
-    labelled with the full luminosity.
-    """
+    """Files of [(era, [tags])]. Raises if any tag has none, so a partly
+    loaded year is never labelled with the full luminosity."""
     dirLOCAL_ = f'{rootfiles_dir}/{category}/'
     files, missing = [], []
     for era, tags in tags_per_era:
@@ -206,23 +168,15 @@ def _collect_files(tags_per_era, category, rootfiles_dir):
 
 
 def get_signal_files(sig, category, year, rootfiles_dir=ROOTFILES_DIR):
-    """Return the signal snapshot files for one production mode.
-
-    year may be a concrete era ('12022', '2024') or a group
-    ('2022', '2023', 'Run3'); see SIGNAL_YEAR_GROUPS.
-    """
     if sig not in SIGNAL_TAGS:
         raise ValueError(f"Unknown signal '{sig}' (have: {sorted(SIGNAL_TAGS)})")
-    eras = list(signal_yield_scales(year))   # MC eras; proxied eras -> 2024
+    eras = list(signal_yield_scales(year))
     return _collect_files([(era, SIGNAL_TAGS[sig]) for era in eras],
                           category, rootfiles_dir)
 
 
 def bkg_mc_tags(category, era, dy_only=False):
-    """Background MC sample ids of ONE concrete MC era; see BKG_MC_TAGS.
-
-    dy_only: the Drell-Yan subset instead, BKG_DY_TAGS.
-    """
+    """Background MC ids of one MC era; dy_only: Drell-Yan alone"""
     table, name = ((BKG_DY_TAGS, "BKG_DY_TAGS") if dy_only
                    else (BKG_MC_TAGS, "BKG_MC_TAGS"))
     if category not in table:
@@ -235,16 +189,11 @@ def bkg_mc_tags(category, era, dy_only=False):
 
 def get_bkg_mc_files(category, era, rootfiles_dir=ROOTFILES_DIR,
                      dy_only=False):
-    """Background MC snapshot files of ONE concrete MC era."""
     return _collect_files([(era, bkg_mc_tags(category, era, dy_only))],
                           category, rootfiles_dir)
 
 
 def get_data_files(year, category, rootfiles_dir=ROOTFILES_DIR):
-    """Return the data snapshot files for a year.
-
-    year may be a concrete era or a group; see DATA_YEAR_GROUPS.
-    """
     eras = expand_year(year, DATA_YEAR_GROUPS)
     missing = [era for era in eras if era not in DATA_TAGS]
     if missing:
@@ -255,19 +204,15 @@ def get_data_files(year, category, rootfiles_dir=ROOTFILES_DIR):
 
 
 def fill_mass_histo(df, name, title, nbin, low, high):
-    """Define the weight and fill the HiggsCandCorrMass histogram.
-
-    Returns a detached TH1 (SetDirectory(0)) so it survives past the RDF.
-    """
-    df = df.Define("weight", "w_allSF")  # lumiIntegrated is in the weight already
+    """The weighted HiggsCandCorrMass histogram, detached"""
+    df = df.Define("weight", "w_allSF")  # includes the luminosity
     h = df.Histo1D((name, title, nbin, low, high), "HiggsCandCorrMass", "weight")
     h.GetValue().SetDirectory(0)
     return h.GetValue()
 
 
 def _mass_histo(df, sel, mc_cut, mc_what, name, title, nbin, low, high):
-    """fill_mass_histo of df after the bin's cut `sel`, a valid mass and
-    the sample cut `mc_cut` (the event selection of every histogram)."""
+    """fill_mass_histo after the bin's cut, a valid mass and `mc_cut`"""
     df = (df.Filter(sel, "selection cut")
           .Filter("!isnan(HiggsCandCorrMass)", "Valid mass")
           .Filter(mc_cut, mc_what))
@@ -275,7 +220,7 @@ def _mass_histo(df, sel, mc_cut, mc_what, name, title, nbin, low, high):
 
 
 def safe_add_tree(file_list, filepath_pattern, treename="events"):
-    """Safely add ROOT files to a list if they contain the TTree."""
+    """Add the pattern's files that contain the tree."""
     files = glob.glob(filepath_pattern)
     if not files:
         print(f"⚠️ File not found (glob): {filepath_pattern}")
@@ -300,13 +245,7 @@ def safe_add_tree(file_list, filepath_pattern, treename="events"):
 
 def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
                         rootfiles_dir=ROOTFILES_DIR):
-    """Signal mass histograms for one (category, BDT bin, production mode),
-    one per MC era of signal_yield_scales(year), UNSCALED.
-
-    Their sum is the MC the shape is fitted on; each era's integral times
-    its scale gives the signal yield of the full requested year.
-    Returns {MC era: detached TH1}.
-    """
+    """{MC era: signal mass histogram}, unscaled (see signal_yield_scales)"""
     year = normalize_year(year)
     if sig not in SIGNAL_TAGS:
         raise ValueError(f"Unknown signal '{sig}' (have: {sorted(SIGNAL_TAGS)})")
@@ -325,7 +264,6 @@ def getHistoSignalByEra(nbin, low, high, category, year, binMVA, sig,
 
 def getHisto(nbin, low, high, category, year, binMVA,
              rootfiles_dir=ROOTFILES_DIR):
-    """Mass histogram for data."""
     print("getHisto getting called for year: ", year)
     year = normalize_year(year)
     files = get_data_files(year, category, rootfiles_dir)
@@ -342,11 +280,8 @@ def getHisto(nbin, low, high, category, year, binMVA,
 
 
 def _require_branch(files, branch, category, treename="events"):
-    """Raise, naming every file whose tree lacks `branch`.
-
-    RDataFrame reads the column list off the first file only, so without
-    this a stale snapshot surfaces as a cling 'undeclared identifier'.
-    """
+    """Raise, naming every file whose tree lacks `branch` (RDataFrame checks
+    only the first file)."""
     stale = []
     for path in files:
         f = ROOT.TFile.Open(path)
@@ -365,14 +300,8 @@ def _require_branch(files, branch, category, treename="events"):
 
 def getHistoBkgMC(nbin, low, high, category, year, binMVA,
                   rootfiles_dir=ROOTFILES_DIR, dy_only=False):
-    """Weighted background-MC mass histogram, for the frozen-core fit.
-
-    Summed over the MC eras of `year` with the same factors as the signal
-    (signal_yield_scales): an era without MC of its own (2025, 2026) is
-    represented by its proxy, so the era mix follows the data. Only the
-    SHAPE is used downstream. dy_only: the Drell-Yan samples alone.
-    Returns (TH1, {era: (factor, n_files)}).
-    """
+    """Weighted background-MC histogram, eras combined as for the signal.
+    Returns (TH1, {era: (factor, n_files)})."""
     year = normalize_year(year)
     sel = get_selection(category, binMVA)
     per_era = {era: get_bkg_mc_files(category, era, rootfiles_dir, dy_only)

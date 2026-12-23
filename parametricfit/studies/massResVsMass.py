@@ -1,47 +1,16 @@
-"""
-massResVsMass.py -- relative mass resolution versus invariant mass.
+"""Per-event relative mass error sigma_m/m versus mass, before and after FSR
+recovery, per signal sample.
 
-Plots the per-event relative mass error, sigma_m/m, against the mass, for
-one or more signal samples and both mass definitions in the snapshots:
-
-    preFSR   HiggsCandMass      / HiggsCandMassErr
-    postFSR  HiggsCandCorrMass  / HiggsCandCorrMassErr
-
-(a variant is always a mass with its own error branch).
-
-    sigma_m / m = 0.5 * sqrt((sigma_1/pT1)^2 + (sigma_2/pT2)^2)
-
---absolute plots m * sigma_m/m in GeV instead, comparable with a fitted
-cb_sigma.
-
-What it draws
--------------
-  <tag>_2d        2D map of sigma_m/m versus m per sample, with the median
-                  and the 16-84% band over it.
-
-  profile         median sigma_m/m versus m, one curve per sample; only with
-                  more than one sample (or --force-profile), since the 2D
-                  map already shows it.
-
-  <tag>_1d        sigma_m/m over the window, one curve per sample, with the
-                  median marked.
-
-  fsr_compare     pre- (dashed) versus post-FSR (solid) median per sample,
-                  with --variant both; FSR recovery should put the solid
-                  curve below the dashed one. The console prints the change
-                  in the integrated median.
-
-A signal shape fitted over 110-150 GeV assumes a constant resolution; if
-sigma_m/m slopes in m, part of the single-DSCB pull oscillation may be this.
-
-Usage
------
     python -m studies.massResVsMass 2024                      # both variants
     python -m studies.massResVsMass 2024 --sig ggH qqH VH ttH
     python -m studies.massResVsMass 2024 --variant postFSR
     python -m studies.massResVsMass Run3 --sig ggH --category VBFcat
-    python -m studies.massResVsMass 2024 --absolute
+    python -m studies.massResVsMass 2024 --absolute           # in GeV
     python -m studies.massResVsMass 2024 --file <snapshot> [<snapshot> ...]
+
+Draws the 2D map with its median and 16-84% band, the distributions (window,
+mass slices, |eta| topologies), the medians per sample (several samples or
+--force-profile) and pre- versus post-FSR (--variant both).
 """
 
 import argparse
@@ -56,12 +25,11 @@ from fitlib.config import git_commit, XLOW, XHIGH
 from fitlib.prepareFits import (ROOTFILES_DIR, SELMVA, SIGNAL_TAGS,
                          SIGNAL_YEAR_GROUPS, expand_year, get_signal_files,
                          normalize_year)
-# BB/BE/EE exactly as in fitEtaBins
 from studies.fitEtaBins import ETA_EDGES, eta_bins
 
 TREE = "events"
 
-# variant -> (mass, its relative-error branch, description)
+# variant -> (mass, its relative error, description)
 VARIANTS = {
     "preFSR":  ("HiggsCandMass", "HiggsCandMassErr",
                 "pre FSR corr."),
@@ -70,23 +38,17 @@ VARIANTS = {
 }
 VARIANT_ORDER = ["preFSR", "postFSR"]
 
-# binning of the 2D map
-MASS_NBINS = 80                      # 0.5 GeV over 110-150
+MASS_NBINS = 80
 REL_NBINS = 100
-REL_MAX = 0.05                       # sigma_m/m; ~0.012 is typical
-ABS_MAX = 6.0                        # GeV, when --absolute
+REL_MAX = 0.05  # ~0.012 is typical
+ABS_MAX = 6.0  # GeV, with --absolute
 
-# quantiles drawn as the band, and the one drawn as the central curve
 Q_LO, Q_MID, Q_HI = 0.16, 0.50, 0.84
 
-# Square canvases make the cms_label header larger than on the 600x420 fit
-# pads: shrink it on the 1D plots.
+# smaller header on the square 1D canvases
 CMS_SCALE = 0.72
 
-# Mass slices for the sigma_m/m distributions, 5 GeV across the peak. They
-# need not partition the window (gaps and overlaps are reported, not
-# fixed): 110-115 and 135-150 hold almost no signal, so that note is
-# expected.
+# GeV; they need not cover the window (gaps are only reported)
 MASS_SLICES = [(115.0, 120.0), (120.0, 125.0),
                (125.0, 130.0), (130.0, 135.0)]
 
@@ -95,21 +57,16 @@ ETA_DERIVED = {
     "absEta2": "(float)std::abs(Muon2_eta)",
 }
 
-# Mass range drawn on the 2D map; the histograms (quantiles, profiles,
-# JSON) still cover the full window.
+# drawn range; the histograms cover the full window
 MAP_MASS_RANGE = (115.0, 135.0)
 
-# Log z on the 2D map, to see the tail occupancy rather than only the core.
 MAP_LOGZ = False
 
-# The 2D map's header: two lines above the frame (taller top margin), so
-# nothing sits on the colour map.
+# room for two header lines
 HDR_TOP_MARGIN = 0.135
 HDR_CMS_SIZE = 0.046
 HDR_SUB_SIZE = 0.032
 
-# z-axis palette for the 2D map. Any ROOT EColorPalette: kLightTemperature,
-# kBird, kViridis, kCividis, ...
 MAP_PALETTE = ROOT.kLightTemperature
 
 
@@ -188,22 +145,12 @@ def parse_args():
     return p.parse_args()
 
 
-# ---------------------------------------------------------------------------
-# style
-# ---------------------------------------------------------------------------
-
 def header_2d(pad, year, left2="", right2=""):
-    """Two header lines ABOVE the frame.
-
-        CMS Internal                        <lumi> (13.6 TeV)
-        <left2>                                        <right2>
-
-    Returns the TLatex so the caller keeps it alive.
-    """
+    """Two header lines above the frame: CMS and luminosity, left2 and right2.
+    Keep the returned TLatex alive."""
     pad.cd()
     t, l, r = pad.GetTopMargin(), pad.GetLeftMargin(), pad.GetRightMargin()
-    top = 1.0 - t                       # NDC y of the frame's top edge
-    # baselines (align 11): the gap must exceed HDR_CMS_SIZE
+    top = 1.0 - t
     y1 = top + 0.42 * t
     y2 = top + 0.10 * t
 
@@ -244,19 +191,13 @@ def style_axes(obj):
 
 
 def cms_label(pad, year):
-    """The 1D plots' header, scaled down by CMS_SCALE."""
     return style.cms_label(pad, year, scaled=True, scale=CMS_SCALE,
                            warn=False)
 
 
-# ---------------------------------------------------------------------------
-# quantile profile
-# ---------------------------------------------------------------------------
-
 def quantile_profile(h2):
-    """Per-mass-column quantiles of the y distribution, (centres, lo, mid,
-    hi, n) for the x bins with entries. Quantiles, not a TProfile mean: the
-    long high tail pulls the mean above the bulk."""
+    """(centres, lo, mid, hi, n) per mass column. Quantiles: the long high
+    tail pulls a mean up."""
     xs, los, mids, his, ns = [], [], [], [], []
     probs = array("d", [Q_LO, Q_MID, Q_HI])
     qs = array("d", [0.0, 0.0, 0.0])
@@ -277,7 +218,6 @@ def quantile_profile(h2):
 
 
 def band_graph(xs, los, his, col):
-    """Shaded 16-84% band as a closed polygon."""
     n = len(xs)
     g = ROOT.TGraph(2 * n + 1)
     for i in range(n):
@@ -291,7 +231,6 @@ def band_graph(xs, los, his, col):
 
 
 def median_graph(xs, mids, col):
-    """Median curve"""
     g = ROOT.TGraph(len(xs))
     for i, (xx, mm) in enumerate(zip(xs, mids)):
         g.SetPoint(i, xx, mm)
@@ -303,12 +242,8 @@ def median_graph(xs, mids, col):
     return g
 
 
-# ---------------------------------------------------------------------------
-# plots
-# ---------------------------------------------------------------------------
-
 def plot_2d(entry, plotdir, year, ytit, save_pdf):
-    """The 2D map for one sample, with its median and band drawn over."""
+    """The 2D map of one sample, with its median and band"""
     h2 = entry["h2"]
     h2.SetStats(0)
     h2.SetTitle(f";m_{{#mu#mu}} (GeV);{ytit};events")
@@ -324,8 +259,7 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
                      right=0.16, ticks=True)
     c.SetTopMargin(HDR_TOP_MARGIN)
     if MAP_LOGZ:
-        # floor just below 1: empty bins stay blank, one event gets the
-        # lowest colour
+        # below 1, so one event is still coloured
         c.SetLogz()
         h2.SetMinimum(0.5)
     ROOT.gStyle.SetPalette(MAP_PALETTE)
@@ -350,7 +284,7 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
         c, year,
         left2=(f"{entry['sig']}, {entry['desc']}"
                + (f", {entry['eta']}" if entry.get("eta") else "")),
-        # "+/-1 sigma": the 16-84% range (asymmetric here)
+        # the 16-84% range
         right2="solid: median,  dashed: #pm1#sigma"))
 
     sfx = "_logz" if MAP_LOGZ else ""
@@ -359,7 +293,7 @@ def plot_2d(entry, plotdir, year, ytit, save_pdf):
 
 
 def find(entries, **want):
-    """The first entry with these fields, or None."""
+    """The first entry with these fields, or None"""
     return next((e for e in entries
                  if all((e.get(k) or "") == v for k, v in want.items())), None)
 
@@ -367,7 +301,7 @@ def find(entries, **want):
 def plot_medians(name, curves, ytit, text, year, outbase, save_pdf, x2=0.44,
                  band_range=False):
     """Medians versus mass. curves: [(entry, colour, line style, band?,
-    legend text)]; text: the two lines at the bottom right."""
+    legend text)]; text: two lines at the bottom right."""
     vals = [v for e, *_ in curves for q in ((1, 3) if band_range else (2,))
             for v in e["prof"][q]]
     lo, hi = min(vals), max(vals)
@@ -406,9 +340,8 @@ def plot_medians(name, curves, ytit, text, year, outbase, save_pdf, x2=0.44,
 
 def plot_dists(name, curves, xtit, lines, year, outbase, save_pdf,
                normalise=True, medians=True):
-    """sigma_m/m distributions overlaid. curves: [(histogram, median,
-    colour, line style, legend text)]; the histograms are copied, the
-    caller's keep their raw yields."""
+    """Distributions overlaid. curves: [(histogram, median, colour, line
+    style, legend text)]; the histograms are copied."""
     c = style.canvas(f"c_{name}", ticks=True)
     top = 1 - style.PAD_TOP_MARGIN - 0.06
     leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.46,
@@ -449,7 +382,6 @@ def plot_dists(name, curves, xtit, lines, year, outbase, save_pdf,
 
 
 def plot_profile(entries, plotdir, year, label, ytit, save_pdf, suffix=""):
-    """Median versus mass, one curve per sample."""
     live = [e for e in entries if e["prof"][0]]
     if live:
         plot_medians(
@@ -462,7 +394,6 @@ def plot_profile(entries, plotdir, year, label, ytit, save_pdf, suffix=""):
 
 
 def plot_1d(entries, plotdir, year, label, xtit, save_pdf, suffix=""):
-    """Distribution integrated over the mass window, one curve per sample."""
     live = [e for e in entries if e["h1"].Integral() > 0]
     if live:
         plot_dists(f"dist{suffix}",
@@ -490,8 +421,7 @@ def check_slices(slices, lo=XLOW, hi=XHIGH):
 
 
 def slice_distributions(entry, slices):
-    """sigma_m/m distribution in each mass slice: y-projections of the 2D
-    histogram, raw yields (plot_mass_slices normalises copies)."""
+    """y-projection of the 2D histogram in each mass slice, raw yields"""
     h2 = entry["h2"]
     xax = h2.GetXaxis()
     probs = array("d", [Q_LO, Q_MID, Q_HI])
@@ -515,7 +445,6 @@ def slice_distributions(entry, slices):
 
 
 def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf):
-    """The slice distributions overlaid, with their medians marked."""
     if len(entry["slices"]) < 2:
         return
     esfx = f"_{entry['eta']}" if entry["eta"] else ""
@@ -532,9 +461,8 @@ def plot_mass_slices(entry, plotdir, year, label, xtit, save_pdf):
 
 
 def eta_curves(entries, ok, **want):
-    """[(label, entry, colour, line style)]: BB, BE, EE and, last, the
-    inclusive (dashed black), of the entries matching `want` that pass
-    `ok`; [] with fewer than two topologies."""
+    """[(label, entry, colour, line style)] of BB, BE, EE and inclusive that
+    match `want` and pass `ok`; [] with fewer than two topologies"""
     entries = [e for e in entries if ok(e)]
     rows = [(b["short"], find(entries, eta=b["short"], **want))
             for b in eta_bins()]
@@ -549,8 +477,7 @@ def eta_curves(entries, ok, **want):
 
 
 def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf, normalise):
-    """sigma_m/m for BB, BE and EE overlaid: raw weighted counts, or unit
-    area with normalise (--eta-norm)."""
+    """sigma_m/m per |eta| topology: weighted counts, or unit area"""
     for vkey in sorted({e["variant"] for e in entries}):
         for sig in sorted({e["sig"] for e in entries}):
             rows = eta_curves(entries, lambda e: e["h1"].Integral() > 0,
@@ -569,8 +496,7 @@ def plot_eta_dist(entries, plotdir, year, label, xtit, save_pdf, normalise):
 
 
 def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
-    """Median resolution versus mass, one curve per |eta| topology (the
-    per-event error behind fitEtaBins' sigmas), one canvas per variant."""
+    """Median versus mass per |eta| topology, one canvas per variant"""
     for vkey in sorted({e["variant"] for e in entries}):
         rows = eta_curves(entries, lambda e: e["prof"][0], variant=vkey)
         if rows:
@@ -584,8 +510,7 @@ def plot_eta_compare(entries, plotdir, year, label, ytit, save_pdf):
 
 
 def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
-    """Pre- (dashed) versus post-FSR (solid) median resolution, one colour
-    per sample. FSR recovery should put solid below dashed."""
+    """Pre- (dashed) versus post-FSR (solid) medians per sample"""
     curves = []
     for sig in dict.fromkeys(e["sig"] for e in entries):
         pair = [find(entries, sig=sig, variant=v) for v in VARIANT_ORDER]
@@ -599,8 +524,6 @@ def plot_fsr_compare(entries, plotdir, year, label, ytit, save_pdf):
                      ["dashed: before FSR   solid: after FSR", label], year,
                      f"{plotdir}/fsr_compare_{year}", save_pdf)
 
-
-# ---------------------------------------------------------------------------
 
 def main():
     global MAP_PALETTE, MAP_MASS_RANGE, MAP_LOGZ
@@ -620,7 +543,6 @@ def main():
         raise SystemExit("--file cannot be combined with several --sig: the "
                          "files cannot be attributed to a production mode")
 
-    # which (mass, relerr) pairs to run
     if args.mass or args.relerr:
         if not (args.mass and args.relerr):
             raise SystemExit("--mass and --relerr must be given together: a "
@@ -661,7 +583,7 @@ def main():
             f"\ncut      : {args.cut or 'none'}"
             f"\nplots    : {outdir}")
 
-    # ---- book every (sample, variant) before triggering any loop -------
+    # book everything before triggering any loop
     if not args.no_slices:
         for msg in check_slices(slices):
             print(f"note: mass slices -- {msg}")
@@ -684,7 +606,6 @@ def main():
         if weight and weight not in cols:
             raise SystemExit(f"{sig}: input has no weight column {weight}")
 
-        # |eta| topology needs the per-muon eta; define the helpers once
         eta_ok = all(c in cols for c in ("Muon1_eta", "Muon2_eta"))
         if not args.no_eta and not eta_ok:
             print(f"  !! {sig}: no Muon1_eta/Muon2_eta, skipping the eta "
@@ -694,7 +615,7 @@ def main():
                 if nm not in cols:
                     df0 = df0.Define(nm, expr)
 
-        # "" is the inclusive category; the rest are BB, BE, EE
+        # "" is inclusive
         etas = [("", None)]
         if not args.no_eta and eta_ok:
             etas += [(b["short"], b["filt"]) for b in eta_bins()]
@@ -737,7 +658,6 @@ def main():
     if not entries:
         raise SystemExit("nothing to plot")
 
-    # ---- trigger, then profile ----------------------------------------
     probs = array("d", [Q_LO, Q_MID, Q_HI])
     for e in entries:
         e["h2"] = e.pop("_h2").GetValue()
@@ -755,7 +675,6 @@ def main():
         e["slices"] = ([] if args.no_slices
                        else slice_distributions(e, slices))
 
-    # ---- report --------------------------------------------------------
     print(f"\n{'sample':<7}{'variant':<10}{'eta':<6}{'events':>11}"
           f"{'q16':>11}{'median':>11}{'q84':>11}{'slope/GeV':>12}")
     for e in entries:
@@ -776,14 +695,14 @@ def main():
                       f"{rng:<14}{sd['n']:>11.1f}"
                       f"{sd['median']:>11.5g}")
 
-    # how much worse is the endcap than the barrel?
+    # endcap versus barrel
     for vkey in sorted({e["variant"] for e in entries}):
         byeta = {e.get("eta"): e for e in entries if e["variant"] == vkey}
         if "BB" in byeta and "EE" in byeta and byeta["BB"]["median"]:
             ratio = byeta["EE"]["median"] / byeta["BB"]["median"]
             print(f"  {vkey}: EE/BB median resolution = {ratio:.3f}")
 
-    # FSR gain per sample, from the integrated medians
+    # FSR gain per sample
     if len(variants) > 1:
         print(f"\n{'sample':<7}{'pre':>11}{'post':>11}{'change':>10}")
         for sig in args.sig:
@@ -796,18 +715,16 @@ def main():
                   f"{rel:>+9.1%}")
         print("a NEGATIVE change means FSR recovery improved the resolution")
 
-    # ---- plots ---------------------------------------------------------
     for e in entries:
         plot_2d(e, outdir, year, ytit, args.pdf)
         if e.get("slices"):
             plot_mass_slices(e, outdir, year, label, ytit, args.pdf)
-    # the sample overlays use the inclusive category only
     incl_entries = [e for e in entries if not e.get("eta")]
     n_samples = len({e["sig"] for e in incl_entries})
     for vkey, _, _, _ in variants:
         sub = [e for e in incl_entries if e["variant"] == vkey]
         sfx = f"_{vkey}" if len(variants) > 1 else ""
-        # with one sample the 2D map already shows the profile
+        # with one sample the 2D map shows it
         if n_samples > 1 or args.force_profile:
             plot_profile(sub, outdir, year, f"{label}, {vkey}", ytit,
                          args.pdf, sfx)
@@ -819,7 +736,6 @@ def main():
         plot_eta_dist(entries, outdir, year, label, ytit, args.pdf,
                       args.eta_norm)
 
-    # ---- json ----------------------------------------------------------
     dump = {}
     for e in entries:
         xs, los, mids, his, ns = e["prof"]

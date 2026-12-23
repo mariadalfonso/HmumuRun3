@@ -1,74 +1,29 @@
-"""
-optimizeBins.py -- the BDT bin boundaries of a category that maximise the
-expected significance, as the Run 2 note chose its ggH categories.
+"""The BDT bin boundaries that maximise the expected significance, as the Run 2
+note chose its ggH categories (AN-2019/124, Sec. 6.2). In conda.
 
     python optimizeBins.py -c ggHcat -y Run3
     python optimizeBins.py -c ggHcat -y Run3 --bkg data --min-bkg 2000
+    python optimizeBins.py -c ggHcat -y Run3 --nbins 5 --apply
 
-The Run 2 note (AN-2019/124, Sec. 6.2, "Category optimization"):
-  * the figure of merit is the expected significance of a combined fit of
-    the categories, signal (all modes) and background modelled over
-    110-150 GeV, the background from simulation
-  * the boundary is scanned in signal-efficiency quantiles, 1% steps
-  * categories are added one at a time until the next gains < 1%
-  * odd event numbers of the signal MC for the optimisation, even ones for
-    the final signal model
-It found 5 ggH categories, at 70, 35, 20 and 5% signal efficiency.
+Per candidate bin, Z^2 = sum_k 2((s_k+b_k) ln(1+s_k/b_k) - s_k) over the mass
+bins. s: signal MC, every mode. b: a smooth fit to the background MC (--bkg mc;
+Drell-Yan only in ggHcat, see --bkg-samples) or to the data sidebands
+(--bkg data; 120-130 GeV is never read).
 
-Here, per candidate bin (a range of discrMVA):
-  * s_k: the signal MC in 0.25 GeV mass bins over 110-150 GeV, every mode
-    (mc 10-15), with sigFit.py's per-era yield scaling
-  * b_k: the background over 110-150 GeV, a smooth fit evaluated in the
-    same bins. --bkg mc (default, as the note): the background MC of
-    mcCoreFit.py (the same era scaling; --bkg-samples: the Drell-Yan ones,
-    prepareFits.BKG_DY_TAGS, by default in ggHcat, where DY is the
-    background; every sample, BKG_MC_TAGS, in the other categories), a
-    Poisson fit of exp(cubic in m) to its 1 GeV histogram (the note used
-    BWZRedux; any smooth fit serves here). --bkg data: the data SIDEBANDS
-    only (110-120, 130-150 GeV), exp(quadratic in m), extrapolated under
-    the peak; the 120-130 GeV data are never read.
-  * Z^2 = sum_k 2((s_k+b_k) ln(1+s_k/b_k) - s_k), the Asimov significance
-    of the binned shape fit with the shapes fixed: what the note's
-    combined fit gives without shape uncertainties. The total is
-    sqrt(sum over bins of Z^2).
+The best split for each number of bins is exact (dynamic programming) on a grid
+of 1% signal-efficiency steps (--grid quantile) or --step in score. Recommended:
+the last number of bins before one that gains less than --min-gain. A bin needs
+--min-bkg background events and, with MC, --min-mc-raw raw ones; the purest bin
+tends to end on that limit, so try a few values.
 
-The search is exact: dynamic programming over the grid finds the best split
-for each number of bins (the note's greedy search adds one boundary at a
-time and can only do as well). --grid quantile (default) puts the grid at
-1% steps of signal efficiency, as the note; --grid score at --step in
-discrMVA. The recommended number of bins is the last one before a bin that
-gains less than --min-gain (default 1%, the note's rule).
+No background-shape uncertainty or systematics: check the result with the full
+chain. --signal-parity odd uses odd events only, as the note did.
 
-Every bin needs --min-bkg background events over 110-150 GeV (the
-background MC's weighted sum, or the sideband data count with --bkg data;
-default 1000) and, with --bkg mc, --min-mc-raw unweighted MC events
-(default 200), so its background fit is stable. The purest bin tends to end
-on that limit, so compare a few values.
+--apply writes the split to fitlib/bdt_bins.json, which every fit then uses:
+commit it and rerun the chain in a new --wsdir.
 
---signal-parity odd uses odd event numbers only (weights x2), as the note;
-the final signal model should then use the even ones, which sigFit.py does
-not do yet, so the default is all events.
-
-A guide to the boundaries, not the result: no background-shape uncertainty
-(the envelope or core-PDF profiling) and no systematics. Check the best
-candidates with the full chain (sigFit, bkgFit, the cards, combine -M
-Significance).
-
---apply writes the split (--nbins, default the recommended one) to
-fitlib/bdt_bins.json, which fitlib/bdtBins.py reads in place of its
-default SELMVA entry for the category: every fit then uses it. Commit the
-file with the change and rerun the chain in a new --wsdir; the fits record
-their cut, and outputs made with other cuts are refused.
-
-Runs in conda, from parametricfit/. Writes <wsdir>/BinScan_<cat>_<year>.json
-and, in <plotdir>/<cat>/ (--nbins picks the split, default the
-recommended one; --no-plots for none):
-    binscan_<cat>_<year>_score[_log].png   signal and background score at
-        unit area, the split's boundaries (signal efficiency above each)
-        and the current SELMVA ones
-    binscan_<cat>_<year>_gain.png          Z against the number of bins
-    binscan_<cat>_<year>_fits_<k>bins.png  per bin, the background histogram,
-        the fit the significance uses (chi2/ndf) and the signal scaled up
+Writes <wsdir>/BinScan_<cat>_<year>.json and, in <plotdir>/<cat>/,
+binscan_<cat>_<year>_{score,score_log,gain,fits_<k>bins}.png.
 """
 
 import argparse
@@ -85,23 +40,17 @@ from fitlib import bdtBins, config, prepareFits as pf, style
 
 MASS = "HiggsCandCorrMass"
 SCORE = "discrMVA"
-SB_LO = (config.XLOW, 120.0)          # the data sidebands, --bkg data
+SB_LO = (config.XLOW, 120.0)  # the data sidebands
 SB_HI = (130.0, config.XHIGH)
-FIT_BIN = 1.0                          # GeV, the background fit's histogram
-# --bkg-samples per category: ggH's background is Drell-Yan
+FIT_BIN = 1.0  # GeV, the background fit's histogram
 DEFAULT_BKG_SAMPLES = {"ggHcat": "dy"}
-Z_BIN = 0.25                           # GeV, the significance's mass bins
-N_FINE = 1000                          # score histogram bins over [0, 1]
-POLY = {"mc": 3, "data": 2}            # degree of ln(b) in m
+Z_BIN = 0.25  # GeV, for the significance
+N_FINE = 1000  # score bins over [0, 1]
+POLY = {"mc": 3, "data": 2}  # degree of ln(b) in m
 
-
-# ---------------------------------------------------------------------------
-# input: one pass per file group, (score x mass) histograms
-# ---------------------------------------------------------------------------
 
 def hist2d_array(h):
-    """TH2 contents as an array [score bin, mass bin], the score's under-
-    and overflow folded into the first and last bin."""
+    """TH2 as an array [score bin, mass bin], score under/overflow folded in"""
     nx, ny = h.GetNbinsX(), h.GetNbinsY()
     a = np.zeros((nx, ny))
     for i in range(nx + 2):
@@ -112,8 +61,7 @@ def hist2d_array(h):
 
 
 def stale_files(files, branches=(SCORE, MASS)):
-    """the files whose events tree lacks one of `branches`: snapshots made
-    before the BDT score was added, say"""
+    """Files whose tree lacks one of `branches` (older snapshots)"""
     stale = []
     for path in files:
         f = ROOT.TFile.Open(path)
@@ -126,7 +74,7 @@ def stale_files(files, branches=(SCORE, MASS)):
 
 
 def require_branches(files, what):
-    """stop with the list of files that cannot be read for `what`"""
+    """Stop with the list of files that cannot be read for `what`."""
     stale = stale_files(files)
     if stale:
         raise SystemExit(
@@ -153,7 +101,7 @@ def parity_filter(parity):
 
 
 def load_signal(args):
-    """[fine score bin, Z_BIN mass bin], summed over modes and MC eras."""
+    """[fine score bin, Z_BIN mass bin], summed over modes and MC eras"""
     nz = int(round((config.XHIGH - config.XLOW) / Z_BIN))
     tags = sorted({t for s in args.modes for t in pf.SIGNAL_TAGS[s]})
     scale_parity = 1.0 if args.signal_parity == "all" else 2.0
@@ -172,8 +120,8 @@ def load_signal(args):
 
 
 def load_background(args):
-    """[fine score bin, FIT_BIN mass bin]: background MC over 110-150 GeV
-    (weighted, and unweighted for the raw count), or the data sidebands."""
+    """[fine score bin, FIT_BIN mass bin] of the MC (weighted and raw) or the
+    data sidebands"""
     nm = int(round((config.XHIGH - config.XLOW) / FIT_BIN))
     if args.bkg == "data":
         files = pf.get_data_files(args.year, args.category,
@@ -191,7 +139,7 @@ def load_background(args):
     per_era = {era: pf.get_bkg_mc_files(args.category, era,
                                         args.rootfiles_dir, dy_only=dy_only)
                for era in eras}
-    # check every era first, so one run lists all the stale files
+    # every era first, so one run lists all the stale files
     require_branches([f for fs in per_era.values() for f in fs],
                      "background MC")
     w = np.zeros((N_FINE, nm))
@@ -207,14 +155,9 @@ def load_background(args):
     return w, raw
 
 
-# ---------------------------------------------------------------------------
-# the significance of one candidate bin
-# ---------------------------------------------------------------------------
-
 def background_density(counts, mode):
-    """Poisson fit of exp(poly(u)), u = m - 130, to the FIT_BIN histogram:
-    over 110-150 (mc) or the sidebands only (data). Returns the fitted
-    density per GeV as a function, or None."""
+    """Poisson fit of exp(poly(m - 130)): the density per GeV as a function,
+    or None"""
     centres = config.XLOW + FIT_BIN * (np.arange(len(counts)) + 0.5)
     use = np.ones(len(counts), bool) if mode == "mc" else \
         (centres < SB_LO[1]) | (centres >= SB_HI[0])
@@ -227,7 +170,7 @@ def background_density(counts, mode):
     w0 = np.sqrt(n[pos])
     beta, *_ = np.linalg.lstsq(X[pos] * w0[:, None], np.log(n[pos]) * w0,
                                rcond=None)
-    # Poisson regression (IRLS); quasi-Poisson for the weighted MC
+    # IRLS; quasi-Poisson for the weighted MC
     for _ in range(30):
         mu = np.exp(np.clip(X @ beta, -50, 50))
         z = X @ beta + (n - mu) / mu
@@ -245,8 +188,8 @@ def background_density(counts, mode):
 
 
 def bin_stats(sig, bkg, raw, args):
-    """(s, b over 110-150, Z^2, s in 120-130, b in 120-130) of one bin, or
-    None if it fails the minimum statistics."""
+    """(s, b, Z^2, s in 120-130, b in 120-130) of one bin, or None below the
+    minimum statistics"""
     nb = bkg.sum()
     if nb < args.min_bkg or (args.bkg == "mc" and raw.sum() < args.min_mc_raw):
         return None
@@ -266,22 +209,17 @@ def bin_stats(sig, bkg, raw, args):
             "n_bkg": float(nb), "n_raw": float(raw.sum())}
 
 
-# ---------------------------------------------------------------------------
-# the grid and the search
-# ---------------------------------------------------------------------------
-
 def make_grid(sig, args):
-    """Cell edges as fine score-bin indices, from the top down: 1% steps in
-    signal efficiency (quantile) or --step in score."""
+    """Cell edges as fine score-bin indices, from the top down"""
     if args.grid == "score":
         step = int(round(args.step * N_FINE))
         return list(range(0, N_FINE + 1, step))
     per_bin = sig.sum(axis=1)
-    above = np.cumsum(per_bin[::-1])[::-1]          # signal at or above bin i
+    above = np.cumsum(per_bin[::-1])[::-1]
     total = above[0]
     edges = {0, N_FINE}
     for q in np.arange(args.quantile_step, 1.0 - 1e-9, args.quantile_step):
-        # the lowest fine edge with at most a fraction q of the signal above
+        # the lowest edge with at most a fraction q of the signal above
         i = int(np.searchsorted(-above, -q * total, side="left"))
         if 0 < i < N_FINE:
             edges.add(i)
@@ -289,9 +227,8 @@ def make_grid(sig, args):
 
 
 def best_partitions(grid, stats, max_bins):
-    """Exact best split of the grid into k = 1..max_bins ranges maximising
-    the sum of Z^2. stats(i, j) gives a range's statistics or None.
-    Returns {k: (Z, [grid edge indices])}."""
+    """{k: (Z, [grid edge indices])}: the exact best split into k ranges.
+    stats(i, j): a range's statistics or None."""
     n = len(grid) - 1
     table = {}
     for i in range(n):
@@ -323,7 +260,7 @@ def best_partitions(grid, stats, max_bins):
 
 
 def current_edges(category):
-    """The cut values of fitlib/prepareFits.SELMVA for the category."""
+    """The cut values in force for the category"""
     vals = set()
     for b, cut in pf.SELMVA.get(category, {}).items():
         if re.fullmatch(r"bdt\d+", b):
@@ -353,7 +290,7 @@ def print_rows(rows):
 
 
 def selmva(edges):
-    """Score edges (fractions of 1) as a prepareFits.SELMVA entry."""
+    """Score edges as a SELMVA entry"""
     inner = edges[1:-1]
     cuts = {}
     for k in range(len(inner) + 1):
@@ -363,16 +300,12 @@ def selmva(edges):
     return cuts
 
 
-# ---------------------------------------------------------------------------
-# validation plots
-# ---------------------------------------------------------------------------
-
-SCORE_PLOT_BINS = 50                   # score bins of the distribution plot
+SCORE_PLOT_BINS = 50  # of the distribution plot
 SIG_COLOR = ROOT.kRed + 1
 BKG_FILL, BKG_LINE = ROOT.kAzure - 9, ROOT.kAzure + 2
 EDGE_COLOR = ROOT.kBlack
 CUR_COLOR = ROOT.kGray + 2
-FIT_SIG_COLOR = ROOT.kAzure + 2        # signal in the fit panels (fit is red)
+FIT_SIG_COLOR = ROOT.kAzure + 2
 
 
 def _save(c, stem, args):
@@ -387,9 +320,8 @@ def _bkg_label(args):
 
 
 def plot_score(sig, bkg, edges, effs, cur, args, stem):
-    """Signal and background score, unit area, in 110-150 GeV (the data
-    sidebands only with --bkg data), with the recommended boundaries (solid,
-    the signal efficiency above each) and the current ones (dashed)."""
+    """Signal and background score at unit area, with the recommended (solid)
+    and current (dashed) boundaries"""
     reb = N_FINE // SCORE_PLOT_BINS
     hs = ROOT.TH1D("score_sig", "", SCORE_PLOT_BINS, 0.0, 1.0)
     hb = ROOT.TH1D("score_bkg", "", SCORE_PLOT_BINS, 0.0, 1.0)
@@ -424,7 +356,7 @@ def plot_score(sig, bkg, edges, effs, cur, args, stem):
         frame.Draw("AXIS")
         hb.Draw("HIST SAME")
         hs.Draw("HIST SAME")
-        # boundaries up to the curves' height, so the legend stays clear
+        # up to the curves' height, clear of the legend
         yline = ymax * (3 if logy else 1.08)
         for x in cur:
             ln = ROOT.TLine(x, ylo, x, yline)
@@ -441,15 +373,13 @@ def plot_score(sig, bkg, edges, effs, cur, args, stem):
             ln.SetLineWidth(2)
             ln.Draw()
             keep.append(ln)
-            # NDC position of the label: just above the line
             xn = c.GetLeftMargin() + (1 - c.GetLeftMargin()
                                       - c.GetRightMargin()) * x
             fy = (math.log(yline / ylo) / math.log(ytop / ylo) if logy
                   else yline / ytop)
             yn = c.GetBottomMargin() + (1 - c.GetBottomMargin()
                                         - c.GetTopMargin()) * fy + 0.012
-            # neighbouring labels closer than their width: stack the next
-            # one above, so the cut values never overlap
+            # stack labels closer than their width
             lift = lift + 0.065 if xn - last_xn < 0.075 else 0.0
             last_xn = xn
             yn += lift
@@ -485,8 +415,7 @@ def plot_score(sig, bkg, edges, effs, cur, args, stem):
 
 
 def plot_gain(results, recommended, cur_z, args, stem):
-    """Z of the best split against the number of bins, the gain of each
-    added bin, the current split's Z as a dashed line."""
+    """Z of the best split and the gain of each added bin"""
     ks = sorted(results)
     g = ROOT.TGraph(len(ks))
     for i, k in enumerate(ks):
@@ -548,10 +477,7 @@ def _poisson_chi2(n, err, mu):
 
 
 def plot_bin_fits(fine_edges, sig_c, bkg_c, raw_c, args, stem):
-    """Per bin of the split: the background histogram (1 GeV) the fit sees,
-    the fitted exp(poly) the significance uses, and the signal scaled up;
-    chi2/ndf of the fit in each pad. With --bkg data the 120-130 GeV bins
-    are not read and not drawn."""
+    """Per bin: the background, its fit and the scaled signal"""
     nbin = len(fine_edges) - 1
     ncol = min(nbin, 3)
     nrow = (nbin + ncol - 1) // ncol
@@ -587,8 +513,7 @@ def plot_bin_fits(fine_edges, sig_c, bkg_c, raw_c, args, stem):
                 hf.SetBinContent(i + 1, v)
         hf.SetLineColor(style.fit_color())
         hf.SetLineWidth(2)
-        # the signal per 1 GeV, scaled to a round factor that makes its
-        # peak about a fifth of the background under it
+        # scaled to about a fifth of the background under the peak
         s1 = s.reshape(nm, -1).sum(axis=1)
         peak_b = float(np.interp(125.0, centres, mu)) or 1.0
         raw_k = 0.2 * peak_b / max(s1.max(), 1e-30)
@@ -814,8 +739,7 @@ def main():
 
 
 def apply_split(args, k, out):
-    """Write the k-bin split to fitlib/bdt_bins.json, with how it was
-    chosen and the cuts it replaces."""
+    """Write the k-bin split to fitlib/bdt_bins.json, with how it was chosen."""
     best = out["best"][k]
     entries = bdtBins.read_bins_file()
     entry = {

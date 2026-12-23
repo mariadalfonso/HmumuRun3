@@ -1,28 +1,12 @@
-"""
-sigFit.py -- H->mumu signal shape fits, in conda (ROOT >= 6.24's
-RooCrystalBall; no Combine needed).
+"""H->mumu signal shape fits: a double-sided Crystal Ball per category, BDT bin
+and production mode, fitted to the MC and then fixed. In conda (ROOT >= 6.24).
 
-Six DSCB parameters are fitted to the MC per (category, BDT bin,
-production mode) and then frozen. The PDF sees
-
-    mean  = (cb_mu + MH - 125) * (1 + scale_unc * CMS_scale_m)
-    sigma =  cb_sigma          * (1 + res_unc   * CMS_res_m)
-
-  MH           the Higgs mass hypothesis (GeV), an additive shift that
-               Combine sets with -m (a mass scan, not a systematic)
-  CMS_scale_m  unit-Gaussian nuisance, muon momentum scale
-  CMS_res_m    unit-Gaussian nuisance, muon momentum resolution
-
-The nuisances are degenerate with cb_mu / cb_sigma, so they are pinned to
-zero for the MC fit and released after.
-
-Usage
------
     python sigFit.py --selftest
     python sigFit.py -c VBFcat -b bdt0 -s qqH
     python sigFit.py -c VBFcat -b incl bdt0 bdt1 bdt2
-    python sigFit.py -c ggHcat VBFcat VLcat VHcat Zinvcat TTLcat TTHcat \
-                     -b bdt0 bdt1 bdt2
+
+The mean carries MH (Combine's -m) and CMS_scale_m, the width CMS_res_m; both
+nuisances are fixed at 0 for the MC fit (pdfDefinitions.create_signal_pdf).
 """
 
 import argparse
@@ -30,19 +14,18 @@ import os
 
 import ROOT
 
-# importing style (signal imports it too) sets ROOT up for batch plotting
 from fitlib import config, signal, style
 from fitlib import pdfDefinitions as pdefs
 
 
 def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
                  save_pdf=False):
-    # imported late so --selftest runs without prepareFits
+    # imported late: --selftest runs without prepareFits
     from fitlib.prepareFits import (getHistoSignalByEra, normalize_year,
                              signal_yield_scales, expand_year,
                              DATA_YEAR_GROUPS, LUMIS)
 
-    year = normalize_year(year)        # '_Run3' -> 'Run3'
+    year = normalize_year(year)
 
     tag_cat = f"{category}_{binMVA}_{year}"
     x = pdefs.observable(category)
@@ -51,8 +34,7 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
 
     catdir = os.path.join(plotdir, category)
 
-    # The shape is fitted on the MC eras; the yield is extrapolated to every
-    # era of the year (2025/2026 borrow 2024's yield per fb^-1).
+    # the shape comes from the MC eras, the yield is extrapolated to every era
     scales = signal_yield_scales(year)
 
     prov = config.provenance(
@@ -62,13 +44,13 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
         bins_per_gev=config.BINS_PER_GEV)
     dump = {"provenance": prov, "fits": {}}
 
-    keep = []   # hold references so PyROOT does not collect mid-loop
+    keep = []  # or PyROOT collects them
     for sig in modes:
         print(f"\n--- {category} {binMVA} {sig} ---")
         by_era = getHistoSignalByEra(nbins, config.XLOW, config.XHIGH, category, year,
                                      binMVA, sig)
         hist = None
-        for h_era in by_era.values():       # the MC the shape is fitted on
+        for h_era in by_era.values():
             if hist is None:
                 hist = h_era.Clone(f"h_{tag_cat}_{sig}")
                 hist.SetDirectory(0)
@@ -94,7 +76,6 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
         getattr(w, "import")(norm_var)
         dump["fits"][sig] = record
 
-    # the datacard rates over the fit window, per mode and summed
     yields = {s: r["normalization"]["integral"]
               for s, r in dump["fits"].items() if "normalization" in r}
     dump["yields"] = {"window": [config.XLOW, config.XHIGH], "by_mode": yields,
@@ -104,12 +85,11 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
           + f"; total {dump['yields']['total']:.2f}")
 
     os.makedirs(wsdir, exist_ok=True)
-    # the full set of modes gets the plain name Combine wants; a subset is
-    # named by its modes, so single-mode runs do not overwrite it
+    # a subset of the modes gets its own name, not to overwrite the full set's
     if set(modes) == set(config.MC_LIST[category]):
-        out_tag = tag_cat                       # e.g. ggHcat_incl_Run3
+        out_tag = tag_cat
     else:
-        out_tag = f"{tag_cat}_{'_'.join(modes)}" # e.g. ggHcat_incl_Run3_ggH
+        out_tag = f"{tag_cat}_{'_'.join(modes)}"
 
     wsfile = f"{wsdir}/Signal_{out_tag}_workspace.root"
     w.writeToFile(wsfile)
@@ -120,7 +100,7 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
     print(f"\nwrote {wsfile}")
     print(f"wrote {jsonfile}")
 
-    # Sanity check: the only floating variables should be the nuisances.
+    # only the nuisances may float
     floating = [v.GetName() for v in w.allVars()
                 if not v.isConstant() and not v.GetName().startswith("mh")]
     print(f"floating in workspace: {floating or '(none)'}")
@@ -132,30 +112,18 @@ def run_category(category, binMVA, year, modes, plotdir, wsdir, freeze,
         print(f"WARNING: {n_bad} fit(s) flagged for review in {tag_cat}")
 
 
-# ---------------------------------------------------------------------------
-# selftest
-# ---------------------------------------------------------------------------
-
 TRUTH = {"mu": 125.10, "sigma": 2.00, "alphaL": 1.30,
          "nL": 5.00, "alphaR": 1.60, "nR": 8.00}
 
 
 def closure(plotdir, n_gen=500000, tag="selftest", verbose=True):
-    """Generate from a RooCrystalBall with known parameters and fit it back.
-
-    Returns dict of {param: (fit, error, truth)} plus 'chi2_ndf', 'ok',
-    or None if the fit failed.
-
-    Generating from the same functional form is the point. A target that is
-    not a CB (e.g. a sum of Gaussians) makes chi2/ndf meaningless and
-    strongly binning-dependent, so it cannot serve as a pass criterion.
-    """
+    """Fit back toys of a DSCB with known parameters. Returns {param: (fit,
+    error, truth)} plus chi2_ndf and ok, or None if the fit failed."""
     x = ROOT.RooRealVar(f"mh_toy_{tag}", "m_{#mu#mu}", config.XLOW, config.XHIGH)
     x.setRange("full", config.XLOW, config.XHIGH)
     x.setBins(int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV))
 
-    # Bounded and constant: RooRealVar(name, title, value) alone gets
-    # [-inf, inf], and RooCrystalBall warns that sigma/alpha/n must be > 0.
+    # bounded, or RooCrystalBall warns that sigma/alpha/n must be > 0
     tv = {}
     for k, v in TRUTH.items():
         lo, hi = (v - 5.0, v + 5.0) if k == "mu" else (1e-3, 5.0 * v)
@@ -205,8 +173,7 @@ def selftest(plotdir, n_gen=500000):
         v, e, t = res[k]
         return abs((v - t) / e) if e > 0 else float("inf")
 
-    # mu / sigma propagate into the limit; the tail parameters are weakly
-    # constrained and correlated, so they get a looser tolerance.
+    # looser for the tails: weakly constrained and correlated
     core_ok = all(pull(k) < 3.0 for k in ("mu", "sigma"))
     tail_ok = all(pull(k) < 5.0 for k in ("alphaL", "nL", "alphaR", "nR"))
     chi2_ok = res["chi2_ndf"] < 2.0
