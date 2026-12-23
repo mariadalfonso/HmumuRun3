@@ -44,7 +44,7 @@ far in --wsdir: <plotdir>/<cat>/bkg_table_<cat>_<year>.png.
 makeWorkspaces.py rebuilds the PDFs from these in the Combine container:
 multipdf_<tag>_bkg, pdfindex_<tag>, multipdf_<tag>_bkg_norm (floating)
 and datahist_<tag> (full range), tag = "<cat>_<bin>_<year>" exactly as
-bwsHrare builds it, so an empty --bin gives "VBFcat__Run3".
+makeWorkspaces builds it, so an empty --bin gives "VBFcat__Run3".
 
 Usage
 -----
@@ -766,7 +766,7 @@ def main():
         config.BINS_PER_GEV = args.bins_per_gev
     nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
 
-    # exactly bwsHrare's tag, double underscore and all
+    # exactly makeWorkspaces' tag, double underscore and all
     tag = f"{args.category}_{args.bin}_{args.year}"
     label = f"{args.category} {args.bin or 'incl'} data"
 

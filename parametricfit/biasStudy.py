@@ -37,11 +37,11 @@ With the index frozen, every fit also freezes the other members'
 parameters: Combine does that only while it profiles the index, and
 floating they are flat directions on which Minuit2 can abort a job.
 
-Each toy fit also gets a goodness of fit (fitlib/toyGof.py): Combine
+Each toy fit also gets a goodness of fit (fitlib/gof.py): Combine
 tracks the fit's floating parameters (--trackParameters), and the S+B
 expectation at the best fit is compared with the toy, a binned chi2 in
-1 GeV bins (toyGof.BIN_GEV), sparse ones merged as bkgFit.py does
-(fitlib/gof.py), over the full window, ndf = merged bins - (free
+1 GeV bins (gof.BIN_GEV), sparse ones merged as bkgFit.py does, over the
+full window, ndf = merged bins - (free
 parameters + r). Under the Bias matrix the report prints per cell the
 fraction of toys with p > 0.01 and their median p (biasDiagnose.py plots
 them): a low cell is one whose toys the fit cannot describe. The fits do
@@ -117,7 +117,7 @@ from concurrent.futures import ThreadPoolExecutor
 import ROOT
 
 from fitlib import pdfDefinitions as pdefs
-from fitlib import config, style, toyGof
+from fitlib import config, gof, style
 from fitlib.backgroundModel import corePdf, fewz
 from fitlib.bkgOrders import short_name
 
@@ -155,7 +155,7 @@ ROW_LABEL_PX, ROW_VALUE_PX = 16, 14
 # enough that a fit with a wrong shape still has its minimum inside: --algo
 # singles reports an interval that hits the edge as the edge itself. The
 # lower edge stays above R_FLOOR_FRAC of the r at which S + B turns
-# negative somewhere (toyGof.r_floor), where the likelihood is undefined.
+# negative somewhere (gof.r_floor), where the likelihood is undefined.
 R_WIDTH = 30.0
 R_FLOOR_FRAC = 0.9
 R_SEED_RANGE = 50.0        # range of the Asimov fit that sets it
@@ -198,7 +198,7 @@ SINGLE_BINS_YMAX = 2.0              # the points from -YMAX to +YMAX (the
                                     # note: 1.5); beyond, a triangle there
 
 # quantileExpected of the three rows --algo singles writes per toy
-Q_BEST, Q_LO, Q_HI = toyGof.Q_BEST, -0.32, 0.32
+Q_BEST, Q_LO, Q_HI = gof.Q_BEST, -0.32, 0.32
 # a toy's interval bound this close (fraction of the r range) to the range
 # edge is at it; biasDiagnose.py takes it for mu_fit too
 EDGE_FRAC = 1e-3
@@ -290,7 +290,7 @@ def tally(results, quiet=("done", "exists"), label="", width=18):
 
 def shapes_basedir(card, candidates):
     """The directory the card's relative `shapes` paths resolve from:
-    bwsHrare.py writes them relative to where it ran (parametricfit/ for
+    makeWorkspaces.py writes them relative to where it ran (parametricfit/ for
     buildWorkspace.py, analysis/FITS/ for older cards)."""
     paths = []
     with open(card) as fh:
@@ -461,14 +461,14 @@ def read_singles(path, index_name=None):
 
 
 def workspace_r_floor(t2w):
-    """toyGof.r_floor of a text2workspace output, or None"""
+    """gof.r_floor of a text2workspace output, or None"""
     if not pdefs.load_combine(quiet=True):
         return None
     f = ROOT.TFile.Open(t2w)
     if not f or f.IsZombie():
         return None
     w = f.Get("w")
-    out = toyGof.r_floor(w) if w else None
+    out = gof.r_floor(w) if w else None
     f.Close()
     return out
 
@@ -579,7 +579,7 @@ def fit_toys(t2w, tag, toys, stem, r_inj, rrange, ntoys, seed, outdir,
     limit does, or frozen to member ifit with `freeze` frozen too (the
     other members' parameters: floating, they leave Migrad's Hessian
     singular and Minuit2 aborts the job), `track` written at each toy's
-    best fit (--trackParameters, for toyGof). Returns (the fit's stem,
+    best fit (--trackParameters, for its chi2). Returns (the fit's stem,
     whether it ran and its output was kept)."""
     idx = f"pdfindex_{tag}"
     fstem = fit_stem(stem, ifit)
@@ -909,7 +909,7 @@ def load_channel(t2w, tag):
         raise SystemExit(f"{t2w}: expected one observable, found "
                          f"{[v.GetName() for v in obs]}")
     model_s = w.pdf("model_s")
-    add = toyGof.find_add(model_s, multi) if model_s else None
+    add = gof.find_add(model_s, multi) if model_s else None
     if add is None:
         raise SystemExit(f"{t2w}: no S+B RooAddPdf holding the multipdf "
                          "found under model_s")
@@ -917,11 +917,11 @@ def load_channel(t2w, tag):
 
 
 def gof_channel(t2w, tag):
-    """(toyGof.Channel, pdfindex) of the workspace, loaded once."""
+    """(gof.Channel, pdfindex) of the workspace, loaded once."""
     if t2w not in _CHANNELS:
         w, _, x, add = load_channel(t2w, tag)
-        _CHANNELS[t2w] = (toyGof.Channel(x, add, {v.GetName(): v for v in
-                                                  w.allVars()}),
+        _CHANNELS[t2w] = (gof.Channel(x, add, {v.GetName(): v for v in
+                                               w.allVars()}),
                           w.cat(f"pdfindex_{tag}"))
     return _CHANNELS[t2w]
 
@@ -932,7 +932,7 @@ def gof_path(outdir, fstem):
 
 def write_gof(outdir, meta, tag, fstem, force):
     """gof_<fstem>.json: per toy of fit_<fstem>.root, the chi2, ndf and
-    p-value of its fit (toyGof). Returns what happened, for the log."""
+    p-value of its fit. Returns what happened, for the log."""
     out = gof_path(outdir, fstem)
     fit = os.path.join(outdir, f"fit_{fstem}.root")
     if (not force and os.path.isfile(out)
@@ -943,13 +943,13 @@ def write_gof(outdir, meta, tag, fstem, force):
         return "not a --mode single fit"
     igen, ifit, key, seed = m.groups()
     info = meta["tracked"][ifit]
-    rows = toyGof.read_tracked(fit, info["track"])
+    rows = gof.read_tracked(fit, info["track"])
     channel, index = gof_channel(meta["workspace"], tag)
     index.setIndex(int(ifit))
     toys = os.path.join(outdir, f"toys_gen{igen}_{key}_s{seed}.root")
-    res = toyGof.toys_gof(channel, toys, rows, info["npar"])
+    res = gof.toys_gof(channel, toys, rows, info["npar"])
     config.write_json(out, {"fit": os.path.basename(fit),
-                            "npar": info["npar"], "bin_gev": toyGof.BIN_GEV,
+                            "npar": info["npar"], "bin_gev": gof.BIN_GEV,
                             "toys": {str(k): list(v)
                                      for k, v in res.items()}})
     return f"{len(res)} toys"
@@ -1027,11 +1027,11 @@ def summarize(pulls, dr, chosen, drop, nmembers, threshold, metric):
         return s
     mean = sum(pulls) / n
     rms = math.sqrt(sum((p - mean) ** 2 for p in pulls) / max(n - 1, 1))
-    s.update(median_pull=toyGof.median(pulls),
+    s.update(median_pull=gof.median(pulls),
              # standard error of the median of a Gaussian sample
              median_pull_err=1.2533 * rms / math.sqrt(n),
              mean_pull=mean, mean_pull_err=rms / math.sqrt(n), rms_pull=rms,
-             median_dr=toyGof.median(dr), metric=metric)
+             median_dr=gof.median(dr), metric=metric)
     s["bias"] = s[f"{metric}_pull"]
     s["bias_err"] = s[f"{metric}_pull_err"]
     h = pull_hist("h_tmp_summarize", pulls)
@@ -1287,7 +1287,7 @@ def collect_member(outdir, prefix, r_inj, rrange, index_name, requested,
     if have_gof:
         ps = [v[2] for g in have_gof
               for v in config.read_json(g)["toys"].values()]
-        s["gof"] = toyGof.summarize_p(ps)
+        s["gof"] = gof.summarize_p(ps)
         s["gof"]["files_without"] = len(gofs) - len(have_gof)
     return s, pulls
 
@@ -1810,7 +1810,7 @@ def print_matrix(summary):
     if any("gof" in s for f in fits for s in summary["matrix"][f].values()):
         thr = next((s["gof"]["threshold"] for f in fits
                     for s in summary["matrix"][f].values()
-                    if s.get("gof", {}).get("n")), toyGof.GOF_THRESHOLD)
+                    if s.get("gof", {}).get("n")), gof.GOF_THRESHOLD)
         print(f"\n  goodness of fit of the toy fits: the fraction of toys "
               f"with chi2 p > {thr:g} (median p)")
         print("  " + "fit / truth".ljust(11)

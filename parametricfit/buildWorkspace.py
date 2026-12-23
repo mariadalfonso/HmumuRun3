@@ -6,12 +6,11 @@ buildWorkspace.py -- from the fit JSONs to the Combine workspace, in one go.
 Step 2 of the chain (README), inside the Combine container, after sigFit.py
 and bkgFit.py have run in conda:
 
-  1. fitlib/makeWorkspaces.py for each bin
-  2. fitlib/bwsHrare.py for each bin: <wsdir>/datacard_<tag>.txt and
-     <wsdir>/workspace_<tag>_workspace.root
-  3. combineCards.py over the bins (more than one bin only):
+  1. fitlib/makeWorkspaces.py for each bin: the models and the card,
+     <wsdir>/datacard_<tag>.txt and <wsdir>/workspace_<tag>_workspace.root
+  2. combineCards.py over the bins (more than one bin only):
      <wsdir>/datacard_<name>.txt
-  4. text2workspace.py: <wsdir>/<name>.root
+  3. text2workspace.py: <wsdir>/<name>.root
 
 then writes the yields of every bin to <wsdir>/Yields_<name>.json, prints them,
 and prints the combine commands for the expected limit and significance.
@@ -179,24 +178,10 @@ def make_workspaces(args):
                   else {})
         opt = (["--order"] + [f"{f}={n}" for f, n in orders.items()]
                if orders else [])
+        # --wsdir goes into the card's shapes lines: relative to here
         run([sys.executable, "-m", "fitlib.makeWorkspaces", "-c", args.category,
-             "-b", b, "-y", args.year, "--wsdir", args.wsdir,
+             "-b", b, "-y", args.year, "--wsdir", rel(args.wsdir),
              "--members", args.members] + opt, args)
-
-
-def make_cards(args):
-    ws, sfx = rel(args.wsdir), suffix(args)
-    for b, tag in zip(args.bins, tags(args)):
-        # --output goes into the shapes lines as given: relative to here
-        run([sys.executable, "-m", "fitlib.bwsHrare",
-             f"--whichCat={args.category}", f"--whichBIN={b}",
-             f"--whichYear={args.year}",
-             f"--inputFileSig={ws}/Signal_{tag}_workspace.root",
-             f"--inputFileBKG={ws}/Bkg_{tag}{sfx}_workspace.root",
-             f"--output={ws}/workspace_{tag}{sfx}_workspace.root",
-             f"--datCardName={ws}/datacard_{tag}{sfx}.txt"]
-            + ([f"--pdfIndex={corePdf.index_name(args.category, args.year)}"]
-               if args.members == "core" else []), args)
 
 
 def combine_cards(args):
@@ -429,7 +414,6 @@ def main():
 
     check_inputs(args)
     make_workspaces(args)
-    make_cards(args)
     if len(args.bins) > 1:
         combine_cards(args)
     text2workspace(args)

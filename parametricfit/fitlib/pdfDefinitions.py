@@ -43,7 +43,7 @@ class PDFDefinitions:
 
 def observable(category, window=None):
     """The mass observable over `window` (default the fit window), named as
-    sigFit.py, bkgFit.py and bwsHrare.py expect, with the range "full"."""
+    sigFit.py, bkgFit.py and makeWorkspaces.py expect, with the range "full"."""
     window = window or (config.XLOW, config.XHIGH)
     x = RooRealVar(f"mh{category}", "m_{#mu#mu}", *window)
     x.setRange("full", *window)
@@ -239,7 +239,7 @@ def create_signal_pdf(x, tag, scale_unc=None, res_unc=None, correlated=True):
     sigma = ROOT.RooFormulaVar(f"cb_sigmaEff_{tag}", "sigmaEff",
                                f"@0*(1 + {res_unc}*@1)",
                                RooArgList(nom['sigma'], nuis['res']))
-    # bwsHrare.py looks it up as crystal_ball_<tag>
+    # makeWorkspaces.py looks it up as crystal_ball_<tag>
     pdf = cls(f"crystal_ball_{tag}", "crystal_ball", x, mean, sigma,
               nom['alphaL'], nom['nL'], nom['alphaR'], nom['nR'])
 

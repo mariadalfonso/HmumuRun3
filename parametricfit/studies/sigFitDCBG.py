@@ -17,7 +17,7 @@ width is built from the same sigma formula, so it follows CMS_res_m too.
 Eight free parameters instead of six: watch N_eff and the "(bound)" flags.
 
 Everything else (plots, JSON, CLI) is sigFit.py, through the signal.py
-hooks. The PDF keeps the name crystal_ball_<tag> that bwsHrare.py expects.
+hooks. The PDF keeps the name crystal_ball_<tag> that makeWorkspaces.py expects.
 
 Usage
 -----
@@ -106,7 +106,7 @@ def make_signal_pdf(x, tag, scale_unc=pdefs.SCALE_UNC, res_unc=pdefs.RES_UNC,
         f"gauss_wide_{tag}", "gauss_wide", x, mean, sigma_wide,
     )
 
-    # bwsHrare.py looks up crystal_ball_<tag> and <pdfname>_norm
+    # makeWorkspaces.py looks up crystal_ball_<tag> and <pdfname>_norm
     pdf = ROOT.RooAddPdf(
         f"crystal_ball_{tag}", "dscb_plus_gauss",
         ROOT.RooArgList(core, wide),

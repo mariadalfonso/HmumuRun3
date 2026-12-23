@@ -1,22 +1,25 @@
 """
-makeWorkspaces.py -- build the Combine input workspaces from the fit JSONs.
+makeWorkspaces.py -- one bin's Combine inputs, from the fit JSONs: the
+models, then the datacard.
 
 Runs inside the Combine container: rebuilds the PDFs from the numbers
 sigFit.py and bkgFit.py wrote (and the data from bkgFit.py's TH1D) with
-the container's classes, and writes what bwsHrare.py reads, with
-tag = "<cat>_<bin>_<year>":
+the container's classes, and writes, with tag = "<cat>_<bin>_<year>":
 
     Signal_<tag>_workspace.root   crystal_ball_<tag>_<mode>  (+ _norm)
     Bkg_<tag>_workspace.root      multipdf_<tag>_bkg, pdfindex_<tag>,
                                   multipdf_<tag>_bkg_norm, datahist_<tag>
+    datacard_<tag>.txt            the card (write_datacard), and
+    workspace_<tag>_workspace.root   what it points to: all of the above
+
+The last three get _families or _core with --members families or core.
 
 --members families: every family's F-test pick (bkgFit.py's
-family_choice), in Bkg_<tag>_families_workspace.root, for biasStudy.py
---mode single; --order (passed per bin by buildWorkspace.py) replaces a
-family's pick by that order. --members core: the core-PDF of corePdfFit.py
-(Bkg_<tag>_core_params.json), its core parameters and index
-pdfindex_<cat>_core_<year> named for the category so the bins share them,
-in Bkg_<tag>_core_workspace.root.
+family_choice), for biasStudy.py --mode single; --order (passed per bin by
+buildWorkspace.py) replaces a family's pick by that order.
+--members core: the core-PDF of corePdfFit.py (Bkg_<tag>_core_params.json),
+its core parameters and index pdfindex_<cat>_core_<year> named for the
+category so the bins share them.
 
 Why the split: the container's ROOT (6.22) has no RooCrystalBall and may
 not read RooFit objects of a newer ROOT, and before 6.28
@@ -27,7 +30,7 @@ Signal_<tag>_workspace.root is OVERWRITTEN with the container-readable one.
 Usage (inside the Combine container, from parametricfit/)
 -----
     python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024 --wsdir WS_2024
-    python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024 --only bkg
+    python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024 --only card
     python -m fitlib.makeWorkspaces -c ggHcat -b bdt0 -y Run3 --members families
 
 buildWorkspace.py runs it for every bin; call it directly only to debug.
@@ -240,6 +243,110 @@ def write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names, note):
     print(f"wrote {wsfile}")
 
 
+# ---------------------------------------------------------------------------
+# the datacard
+# ---------------------------------------------------------------------------
+# the processes of each category, the background last
+PROCESSES = {
+    "ggHcat":  ["ggH", "qqH", "VH", "ttH", "bkgGF"],
+    "VBFcat":  ["ggH", "qqH", "VH", "ttH", "bkgVBF"],
+    "Zinvcat": ["qqH", "VH", "ttH", "bkgV"],
+    "VLcat":   ["VH", "ttH", "bkgV"],
+    "VHcat":   ["VH", "ttH", "bkgV"],
+    "TTLcat":  ["VH", "ttH", "bkgtth"],
+    "TTHcat":  ["ttH", "bkgtth"],
+}
+# Combine process ids: 0 and below for the signals, 1 for the background
+PROCESS_ID = {"ggH": 0, "qqH": -1, "VH": -2, "ttH": -3}
+# lnN uncertainties on every signal
+SIGNAL_LNN = (("lumi_13p6TeV \tlnN ", 1.016), ("BR_mm   \tlnN ", 1.012))
+CARD_RULE = "-------------------------------------\n"
+
+
+def open_workspace(path):
+    """(file, its workspace "w"); keep the file while the workspace is used"""
+    f = ROOT.TFile.Open(path, "READ")
+    if not f or f.IsZombie():
+        raise SystemExit(f"cannot open {path}")
+    return f, f.Get("w")
+
+
+def write_datacard(category, tag, sigfile, bkgfile, wsfile, cardfile, index):
+    """The bin's card, and the workspace `wsfile` its shapes lines point to:
+    the signal and background models and the data, copied from the files
+    build_signal and build_bkg / build_core_bkg wrote.
+
+    wsfile goes into the card as given, and combine resolves it from where
+    it runs: pass it relative to parametricfit/. index: the discrete index
+    the card declares."""
+    if category not in PROCESSES:
+        raise SystemExit(f"unknown category {category}")
+    procs = PROCESSES[category]
+    is_bkg = {p: p.startswith("bkg") for p in procs}
+    pdf_name = {p: f"multipdf_{tag}_bkg" if is_bkg[p] else
+                f"crystal_ball_{tag}_{p}" for p in procs}
+    fsig, wsig = open_workspace(sigfile)
+    fbkg, wbkg = open_workspace(bkgfile)
+
+    w = ROOT.RooWorkspace("w", "w")
+    w.factory(f"mh{category}[{config.XLOW:g},{config.XHIGH:g}]")
+    obs = ROOT.RooArgSet(w.var(f"mh{category}"))
+    out = [CARD_RULE, "imax 1 number of channels\n",
+           f"jmax {len(procs) - 1} number of background minus 1\n",
+           "kmax * number of nuisance parameters\n", CARD_RULE]
+
+    # Parameters left floating in the signal workspace are its shape
+    # nuisances (CMS_scale_m, CMS_res_m), unit Gaussians: Combine would
+    # float any the card does not declare, so they get a "param 0 1" line.
+    nuisances = []
+    for p in procs:
+        pdf = (wbkg if is_bkg[p] else wsig).pdf(pdf_name[p])
+        if not pdf:
+            raise SystemExit(f"{bkgfile if is_bkg[p] else sigfile} has no "
+                             f"{pdf_name[p]}")
+        getattr(w, "import")(pdf)
+        if not is_bkg[p]:
+            for par in pdf.getParameters(obs):
+                if not par.isConstant() and par.GetName() not in nuisances:
+                    nuisances.append(par.GetName())
+        out.append(f"shapes\t{p}\t{tag}\t{wsfile}\tw:{pdf_name[p]}\n")
+    data = wbkg.data(f"datahist_{tag}")
+    data.SetName(f"observed_data_{tag}")
+    getattr(w, "import")(data)
+    out.append(f"shapes\tdata_obs\t{tag}\t{wsfile}\t"
+               f"w:observed_data_{tag}\n")
+
+    out += [CARD_RULE, f"bin\t{tag}\n", "observation\t-1\n", CARD_RULE]
+
+    def row(head, cell):
+        out.append(head + "".join("\t" + cell(p) for p in procs) + "\n")
+
+    row("bin\t\t", lambda p: tag)
+    row("process\t\t", lambda p: p)
+    row("process\t\t", lambda p: "1" if is_bkg[p] else str(PROCESS_ID[p]))
+    # the background's yield is the rateParam below
+    row("rate\t\t", lambda p: "1" if is_bkg[p] else
+        "%6f" % wsig.obj(pdf_name[p] + "_norm").getVal())
+    out.append(CARD_RULE)
+    for p in procs:
+        if is_bkg[p]:
+            norm = pdf_name[p] + "_norm"
+            out.append(f"{norm}\trateParam\t{tag}\t{p}\t"
+                       f"\t{wbkg.var(norm).getVal():.6f}")
+    out.append("\n")
+    for name, val in SIGNAL_LNN:
+        row(name, lambda p: "-" if is_bkg[p] else "%.3f" % val)
+    out += [f"{n} \tparam \t0 \t1\n" for n in nuisances]
+    out += [CARD_RULE, "\n", f"{index} discrete\n"]
+
+    w.writeToFile(wsfile)
+    with open(cardfile, "w") as fh:
+        fh.writelines(out)
+    fsig.Close()
+    fbkg.Close()
+    print(f"wrote {wsfile}\nwrote {cardfile}")
+
+
 def parse_orders(items):
     """["fewzbern=3"] -> {"fewzbern": 3}, for --order here and in
     buildWorkspace.py. ValueError unless FAMILY has several orders and
@@ -270,7 +377,9 @@ def main():
     ap.add_argument("--wsdir", default=None,
                     help="where the JSONs are, and the workspaces go "
                          "(default WS_<year>)")
-    ap.add_argument("--only", choices=("signal", "bkg"), default=None)
+    ap.add_argument("--only", choices=("signal", "bkg", "card"), default=None,
+                    help="one step: a model without the card, or the card "
+                         "from the models already written")
     ap.add_argument("--members", choices=tuple(MEMBERS_SUFFIX),
                     default="envelope",
                     help="multipdf members: the envelope (default), every "
@@ -299,15 +408,16 @@ def main():
     tag = f"{args.category}_{args.bin}_{args.year}"
     print(f"tag      : {tag}\nROOT     : {ROOT.gROOT.GetVersion()}")
 
-    if args.only != "bkg":
+    sfx = MEMBERS_SUFFIX[args.members]
+    sigfile = os.path.join(args.wsdir, f"Signal_{tag}_workspace.root")
+    wsfile = os.path.join(args.wsdir, f"Bkg_{tag}{sfx}_workspace.root")
+    if args.only in (None, "signal"):
         print("\n--- signal ---")
         build_signal(args.category, tag,
                      os.path.join(args.wsdir, f"Signal_{tag}_params.json"),
-                     os.path.join(args.wsdir, f"Signal_{tag}_workspace.root"))
-    if args.only != "signal":
+                     sigfile)
+    if args.only in (None, "bkg"):
         print("\n--- background ---")
-        wsfile = os.path.join(args.wsdir, f"Bkg_{tag}{MEMBERS_SUFFIX[args.members]}"
-                              "_workspace.root")
         bkgjson = os.path.join(args.wsdir, f"Bkg_{tag}_core_params.json"
                                if args.members == "core" else
                                f"Bkg_{tag}_params.json")
@@ -316,6 +426,15 @@ def main():
         else:
             build_bkg(args.category, tag, bkgjson, args.wsdir, wsfile,
                       args.members, orders)
+    if args.only in (None, "card"):
+        print("\n--- datacard ---")
+        write_datacard(
+            args.category, tag, sigfile, wsfile,
+            os.path.join(os.path.relpath(args.wsdir),
+                         f"workspace_{tag}{sfx}_workspace.root"),
+            os.path.join(args.wsdir, f"datacard_{tag}{sfx}.txt"),
+            corePdf.index_name(args.category, args.year)
+            if args.members == "core" else f"pdfindex_{tag}")
 
 
 if __name__ == "__main__":

@@ -77,10 +77,9 @@ How `bkgFit.py` chooses:
 ```bash
 python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
 ```
-Runs `fitlib/makeWorkspaces.py` (the models rebuilt from the JSONs with
-Combine's classes; nothing is refitted), `fitlib/bwsHrare.py` (the cards;
-background a free `rateParam`), `combineCards.py` and `text2workspace.py`,
-then prints the yields and the commands of step 3. `--dry-run` only prints.
+Runs `fitlib/makeWorkspaces.py` for each bin (the models rebuilt from the
+JSONs with Combine's classes, nothing refitted; then the card, background a
+free `rateParam`), `combineCards.py` and `text2workspace.py`, then prints the yields and the commands of step 3. `--dry-run` only prints.
 
 **3. Limit and significance** (container). Always `-t -1`: the workspace
 holds the unblinded data.
@@ -163,7 +162,7 @@ In `WS_<year>/`, `<tag>` = `<category>_<bin>_<year>`:
 | `MCcore_<tag>.json` | `mcCoreFit.py` | frozen MC cores |
 | `Bkg_<tag>_params.json` | `bkgFit.py` | every fit, the envelope, F-test picks, background yield |
 | `Signal_/Bkg_<tag>_workspace.root` | `fitlib/makeWorkspaces.py` | models built with Combine's classes |
-| `datacard_<tag>.txt`, `workspace_<tag>_workspace.root` | `fitlib/bwsHrare.py` | per-bin card |
+| `datacard_<tag>.txt`, `workspace_<tag>_workspace.root` | `fitlib/makeWorkspaces.py` | per-bin card |
 | `datacard_<name>.txt`, `<name>.root`, `Yields_<name>.json` | `buildWorkspace.py` | combined card and workspace, yields |
 
 `--members families` and `core` write the same files with `_families` /

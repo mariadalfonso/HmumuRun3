@@ -11,17 +11,17 @@ Models and fits
   pdfDefinitions   the signal PDF, and the list of background families with
                    their orders and labels
   backgroundModel/ the background PDFs, one module per group of families
-  gof              the binned chi2 goodness of fit
-  toyGof           the same for the bias study's toy fits
+  gof              the binned chi2 goodness of fit, of the fits and of the
+                   bias study's toys
 
 Background selection
   bkgTable         the Run 2 note's Table 6.13 from bkgFit.py's output
   bkgOrders        each bin's selected orders (bkg_orders.json)
 
-Steps of buildWorkspace.py
-  makeWorkspaces   rebuild the models for Combine
-  bwsHrare         write the datacard
+Combine inputs
+  makeWorkspaces   rebuild the models for Combine and write the datacard
+                   (buildWorkspace.py runs it for each bin)
 
-Import from parametricfit/ (from fitlib import pdfDefinitions); run the
-steps as modules, e.g. python -m fitlib.makeWorkspaces.
+Import from parametricfit/ (from fitlib import pdfDefinitions); run its
+scripts as modules, e.g. python -m fitlib.bkgOrders.
 """

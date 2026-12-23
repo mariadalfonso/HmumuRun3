@@ -40,7 +40,7 @@ and the numbers: mu_fit with its MINOS errors and the Bias they give (the
 error facing mu_inj), combine's mu_fit of the same toy (and its chi2 p),
 the integrals of (fitted - truth background) and of the injected signal
 over 120-130 GeV, and the binned chi2 and p of both fits
-(toyGof.chi2_pvalue in the --plot-bin-width bins, sparse ones merged;
+(gof.chi2_pvalue in the --plot-bin-width bins, sparse ones merged;
 ndf = merged bins - floating parameters, r among them only for S+B).
 
 The fit is a RooFit fit of the channel's S+B pdf, the index frozen to the
@@ -70,7 +70,7 @@ import os
 import ROOT
 
 import biasStudy as bs
-from fitlib import config, style, toyGof
+from fitlib import config, gof, style
 from fitlib.gof import GOF_THRESHOLD
 
 WINDOW = (120.0, 130.0)     # the signal window the integrals are over
@@ -307,17 +307,17 @@ def combine_cell(outdir, prefix, seed, rrange, ntoys, args):
     mus = [t["best"] for toys in rows.values() for t in toys.values()
            if "best" in t]
     own = os.path.join(outdir, f"fit_{prefix}_s{seed}.root")
-    gof = cell_gof(outdir, prefix)
+    toy_p = cell_gof(outdir, prefix)
     return pulls, mus, drop, {
         "combine_mu": (None if args.asimov else
                        rows.get(own, {}).get(args.toy, {}).get("best")),
         "combine_mean_pull": sum(pulls) / len(pulls) if pulls else None,
-        "combine_median_pull": toyGof.median(pulls) if pulls else None,
+        "combine_median_pull": gof.median(pulls) if pulls else None,
         "combine_toys": len(mus),
         "combine_chi2_p": (None if args.asimov else
-                           gof.get(seed, {}).get(args.toy)),
-        "combine_gof": toyGof.summarize_p(
-            [p for toys in gof.values() for p in toys.values()])}
+                           toy_p.get(seed, {}).get(args.toy)),
+        "combine_gof": gof.summarize_p(
+            [p for toys in toy_p.values() for p in toys.values()])}
 
 
 # ---------------------------------------------------------------------------
@@ -537,7 +537,7 @@ def draw_cell(d, outbase, pdf):
     t.DrawLatex(0.20, 0.79, f"combine: [{clo:.3g}, {chi:.3g}], at an edge "
                             f"{at_edge} / {len(d['mus'])}")
     lines = [f"#mu_{{inj}} = {d['r_inj']:g} (red)"
-             + (", median #mu_{fit} = %.3g" % toyGof.median(d["mus"])
+             + (", median #mu_{fit} = %.3g" % gof.median(d["mus"])
                 if d["mus"] else "")]
     if outside:
         lines.append(f"off the axis (in the end bins): {outside}")
@@ -564,7 +564,7 @@ def fit_cell(model, data, h, i, j, xs, step, drange, r_inj):
     model.select(j)
     b0_status, b0_npar = fit_bonly(model, data)
     fit_b0 = model.density(xs)
-    b0_chi2, b0_ndf, b0_p = toyGof.chi2_pvalue(
+    b0_chi2, b0_ndf, b0_p = gof.chi2_pvalue(
         h, per_bin(fit_b0, NSUB, step), b0_npar)
     model.reset()
     model.select(j)
@@ -580,9 +580,9 @@ def fit_cell(model, data, h, i, j, xs, step, drange, r_inj):
               f"on the {side} side; the Bias uses the Hesse error")
     fit_sb = model.density(xs)
     fit_b = model.density(xs, True)
-    # toyGof's chi2 in the plot bins: r and the free parameters counted
+    # gof's chi2 in the plot bins: r and the free parameters counted
     # (MH and the constrained nuisances are fixed here)
-    chi2, ndf, pval = toyGof.chi2_pvalue(h, per_bin(fit_sb, NSUB, step),
+    chi2, ndf, pval = gof.chi2_pvalue(h, per_bin(fit_sb, NSUB, step),
                                          free_params(model))
     c = {"mu": mu, "mu_err": err, "mu_err_lo": lo_e, "mu_err_hi": hi_e,
          "sigma_mu": sig, "sigma_mu_from": sig_src, "status": status,
@@ -715,7 +715,7 @@ def diagnose_tag(tag, args):
                 continue
             data = read_toy(toys, args.toy, x)
             data_label = f"{truth} toy {args.toy} (job s{seed})"
-        h = toyGof.binned(data, x, edges, f"h_data_{i}")
+        h = gof.binned(data, x, edges, f"h_data_{i}")
         for j in fits:
             fitname = names[j]
             c, fit_sb, fit_b, fit_b0 = fit_cell(model, data, h, i, j, xs,
