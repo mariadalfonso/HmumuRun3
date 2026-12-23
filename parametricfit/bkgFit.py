@@ -446,8 +446,8 @@ def parse_args():
     ap.add_argument("--extra-models", action="store_true",
                     help="add the families beyond the Run 2 note "
                          "(EXTRA_FAMILIES in pdfDefinitions): dyexp, "
-                         "dypow, and mcexp/mcpow/mcdy if mcCoreFit.py "
-                         "has run")
+                         "dypow, epoly, powpoly, and mcexp/mcpow/mcdy if "
+                         "mcCoreFit.py has run")
     ap.add_argument("--candidates", nargs="+", default=None,
                     help="fit exactly these members instead (overrides "
                          "--all-run2 and --extra-models)")

@@ -78,7 +78,8 @@ BKG_FAMILIES = {
     **dyCore.FAMILIES,                  # dyexp, dypow
     **bwz.FAMILIES,                     # bwzbern, bwzgamma, bwzredux
     **fewz.FAMILIES,                    # fewzbern
-    **empirical.FAMILIES,               # expconst, powconst, landbern
+    **empirical.FAMILIES,               # expconst, powconst, landbern,
+                                        # epoly, powpoly
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
 }
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
@@ -96,7 +97,7 @@ DEFAULT_FAMILIES = [
 ]
 assert set(DEFAULT_FAMILIES) <= set(RUN2_FAMILIES)
 # beyond the note (bkgFit.py --extra-models)
-EXTRA_FAMILIES = [*dyCore.FAMILIES, *mcCore.FAMILIES]
+EXTRA_FAMILIES = [*dyCore.FAMILIES, "epoly", "powpoly", *mcCore.FAMILIES]
 assert sorted(RUN2_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
 
 
@@ -137,6 +138,8 @@ FAMILY_LABEL = {
     "landbern": "Landau #times Bern{n}",
     "dyexp": "DY #times ExpCheb{n}",
     "dypow": "DY #times Pow{n}",
+    "epoly": "ExpCheb{n}",
+    "powpoly": "PowPoly{n}",
     "mcexp": "MC 2Exp #times ExpCheb{n}",
     "mcpow": "MC 2Pow #times ExpCheb{n}",
     "mcdy": "MC DY #times ExpCheb{n}",

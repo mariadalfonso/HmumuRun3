@@ -466,7 +466,10 @@ START_RANGES = [(r"exp_c\d|frac\d|.*_f", 0.0, 1.0),    # fractions
                 (r"bwzredux_[ab]", -3.0, 3.0),
                 (r"bwzredux_c", 0.5, 5.0),
                 (r"\w*bern_c\d", 0.0, 2.0),            # c_k = p_k^2
-                (r"bwz\w*_a", -0.1, 0.1)]
+                (r"bwz\w*_a", -0.1, 0.1),
+                (r"epoly_a\d", -3.0, 3.0),
+                (r"powpoly_a0", -19.0, 5.0),
+                (r"powpoly_a\d", -3.0, 3.0)]
 
 
 def random_start(p, tag, rng):

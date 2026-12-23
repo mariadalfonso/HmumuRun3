@@ -55,7 +55,8 @@ for b in bdt0 bdt1 bdt2; do python bkgFit.py -c ggHcat -b $b -y Run3; done
 - `bkgFit.py`: fits the sidebands (110–120, 130–150 GeV) with the six
   families of the note's single-function bias study (Sec. 6.4.1): BWZRedux,
   BWZGamma, FEWZ × Bern, S-exp, S-pow, Landau × Bern. `--all-run2` adds the
-  rest of Sec. 5.3; `--extra-models` adds `dyexp`/`dypow` and, after
+  rest of Sec. 5.3; `--extra-models` adds `dyexp`/`dypow`,
+  `epoly`/`powpoly` (the same without the core) and, after
   `mcCoreFit.py`, `mcexp`/`mcpow`/`mcdy`. Look for `CHECK THIS FIT` in the
   output. Each run also redraws the note's Table 6.13 over the bins fitted
   so far.
