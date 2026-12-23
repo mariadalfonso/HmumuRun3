@@ -8,4 +8,6 @@ fitlib/pdfDefinitions.py; its create_bkg_pdf builds any one by name.
   dyCore     dyexp, dypow: LO Drell-Yan core (--extra-models)
   mcCore     mcexp, mcpow, mcdy: cores fitted to MC (--extra-models)
   corePdf    Run 2 core-PDF (Sec. 6.4.2), corePdfFit.py
+
+integration.py sets how the ones written as formulas are normalised.
 """

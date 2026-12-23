@@ -7,26 +7,24 @@ and workspaces do not need the file. Bern_n is bwz.py's.
 
 RooFit's default integration is ~8e-4 off on this formula, which biases fits,
 and adaptive ones jump. So each pdf carries a fixed midpoint rule
-(RooBinIntegrator, INT_BINS), ~2e-8 off; Combine uses it too.
+(integration.py), ~2e-8 off; Combine uses it too.
 """
 
 import ctypes
 import functools
 import os
 
-from ROOT import RooFit, RooMsgService, TFile
+from ROOT import TFile
 
 from .bwz import (BERN_INIT, BERN_RANGE, BERN_STEP, add_var, bern_products,
                   window_u)
+from .integration import use_bin_integrator
 
 FEWZ_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "fewz_spline.root")
 SPLINE = "fewz_spline"
 MREF = 125.0  # the spline is 1 here
 MAX_ORDER = 4
-
-INT_METHOD = "RooBinIntegrator"
-INT_BINS = 4000  # 0.01 GeV over 110-150
 
 NPAR = {f"fewzbern{n}": n for n in range(1, MAX_ORDER + 1)}
 FAMILIES = {"fewzbern": list(NPAR)}
@@ -77,32 +75,6 @@ def spline_to_expr(sp, lo, hi, m="@0"):
     return "(" + "+".join(terms) + ")"
 
 
-def precise_integration(pdf):
-    """Attach the fixed integrator; it is stored in workspaces with the pdf."""
-    cfg = pdf.specialIntegratorConfig(True)
-    cfg.method1D().setLabel(INT_METHOD)
-    cfg.getConfigSection(INT_METHOD).setRealValue("numBins", INT_BINS)
-    return pdf
-
-
-_QUIET = False
-
-
-def quiet_bin_integrator():
-    """Hide RooFit's Integration warnings, keep the errors: RooBinIntegrator
-    warns at every integral it builds. Call once per process."""
-    global _QUIET
-    if _QUIET:
-        return
-    ms = RooMsgService.instance()
-    for i in range(ms.numStreams()):
-        st = ms.getStream(i)
-        if st.minLevel <= RooFit.WARNING:
-            st.removeTopic(RooFit.Integration)
-    ms.addStream(RooFit.ERROR, RooFit.Topic(RooFit.Integration))
-    _QUIET = True
-
-
 def create_pdfs(x, tag):
     """(pdfs, params) of every member in x"""
     lo, hi = x.getMin(), x.getMax()
@@ -112,5 +84,5 @@ def create_pdfs(x, tag):
                     BERN_STEP) for k in range(1, MAX_ORDER + 1)]
     pdfs = bern_products(tag, "fewzbern", core, [x], bern, window_u(x))
     for pdf in pdfs.values():
-        precise_integration(pdf)
+        use_bin_integrator(pdf)
     return pdfs, params

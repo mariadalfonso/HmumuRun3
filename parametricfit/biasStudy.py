@@ -48,9 +48,9 @@ import ROOT
 from bkgOrders import short_name
 from fitlib import pdfDefinitions as pdefs
 from fitlib import config, gof, style
-from fitlib.backgroundModel import corePdf, fewz
+from fitlib.backgroundModel import corePdf, integration
 
-fewz.quiet_bin_integrator()
+integration.quiet_bin_integrator()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FITS_DIR = os.path.normpath(os.path.join(HERE, "..", "analysis", "FITS"))

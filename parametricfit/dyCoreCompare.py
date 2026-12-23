@@ -25,7 +25,7 @@ import ROOT
 
 import mcCoreFit
 from fitlib import config, style
-from fitlib.backgroundModel import fewz
+from fitlib.backgroundModel import fewz, integration
 from fitlib.backgroundModel.bwz import (BERN_INIT, BERN_RANGE, BERN_STEP,
                                         bernstein)
 
@@ -182,7 +182,7 @@ def make_pdfs(x, key, sp, order, tag):
     """(spline alone, spline x Bern_order, its free coefficients)"""
     lo, hi = x.getMin(), x.getMax()
     core = fewz.spline_to_expr(sp, lo, hi)
-    raw = fewz.precise_integration(ROOT.RooGenericPdf(
+    raw = integration.use_bin_integrator(ROOT.RooGenericPdf(
         f"{key}_raw_{tag}", label(key), core, ROOT.RooArgList(x)))
     pars = []
     for k in range(1, order + 1):
@@ -195,7 +195,7 @@ def make_pdfs(x, key, sp, order, tag):
         args.add(v)
     u = f"((@0-{lo!r})/{hi - lo!r})"
     coefs = ["1.0"] + [f"@{k}" for k in range(1, order + 1)]
-    fitted = fewz.precise_integration(ROOT.RooGenericPdf(
+    fitted = integration.use_bin_integrator(ROOT.RooGenericPdf(
         f"{key}_bern{order}_{tag}", f"{label(key)} x Bern{order}",
         f"{core}*{bernstein(u, coefs)}", args))
     return raw, fitted, pars
@@ -320,7 +320,7 @@ def main():
     args = ap.parse_args()
     args.dy_only = not args.all_bkg_mc
 
-    fewz.quiet_bin_integrator()
+    integration.quiet_bin_integrator()
     style.setup_style()
     splines = load_predictions(args.csv_dir)
     plot_shapes(splines, os.path.join(args.plotdir, "DYcore_shapes"),

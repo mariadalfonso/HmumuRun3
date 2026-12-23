@@ -5,7 +5,8 @@ import ROOT
 from ROOT import RooArgList, RooRealVar
 
 from . import config
-from .backgroundModel import bwz, dyCore, empirical, fewz, mcCore
+from .backgroundModel import (bwz, dyCore, empirical, fewz, integration,
+                              mcCore)
 
 
 class PDFDefinitions:
@@ -26,6 +27,8 @@ class PDFDefinitions:
             mc_pdfs, mc_params = mcCore.create_pdfs(x, tag, mc_core)
             pdfs.update(mc_pdfs)
             params.update(mc_params)
+        integration.set_integration_precision(
+            [*pdfs.values(), *components.values()])
 
         return {'pdfs': pdfs, 'params': params, 'components': components,
                 'formulas': formulas}

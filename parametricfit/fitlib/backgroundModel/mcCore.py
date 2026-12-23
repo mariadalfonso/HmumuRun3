@@ -12,7 +12,7 @@ mcCoreFit.py fits the cores; only the correction floats on data.
 
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
-from . import dyCore
+from . import dyCore, integration
 
 MAX_ORDER = 4
 COEF_RANGE = dyCore.COEF_RANGE
@@ -71,6 +71,7 @@ def make_fit_pdf(x, model, tag):
     refs = [f"@{i + 1}" for i in range(len(pars))]
     expr = core_expr(model, refs, "@0", x.getMin(), x.getMax())
     pdf = RooGenericPdf(f"{model}_core_{tag}", f"{model} core", expr, args)
+    integration.set_integration_precision([pdf])
     return pdf, pars
 
 

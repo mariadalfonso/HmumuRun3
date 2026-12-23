@@ -32,13 +32,13 @@ import os
 import ROOT
 
 from fitlib import bkgTable, config, style
-from fitlib.backgroundModel import bwz, fewz, mcCore
+from fitlib.backgroundModel import bwz, integration, mcCore
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
 from fitlib import pdfDefinitions as pdefs
 
 
-fewz.quiet_bin_integrator()
+integration.quiet_bin_integrator()
 
 # Narrower than the analysis's 115-135, to leave 30 of the 40 GeV to the shape.
 SR_LO, SR_HI = 120.0, 130.0
