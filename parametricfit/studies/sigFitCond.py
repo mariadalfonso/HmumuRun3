@@ -22,7 +22,7 @@ import ROOT
 
 from fitlib import config, signal, style
 from fitlib import pdfDefinitions as pdefs
-from fitlib.prepareFits import ROOTFILES_DIR, get_selection, get_signal_files
+from fitlib.prepareFits import ROOTFILES_DIR, get_signal_files
 
 
 MASSCOL = "HiggsCandCorrMass"
@@ -57,7 +57,7 @@ def load_dataset(x, r, w, category, binMVA, year, sig, max_events, seed=0):
     """Weighted RooDataSet in (m, r)"""
     try:
         files = get_signal_files(sig, category, year, ROOTFILES_DIR)
-        cut = get_selection(category, binMVA or "incl")
+        cut = config.get_selection(category, binMVA or "incl")
     except (FileNotFoundError, ValueError) as e:
         raise SystemExit(str(e))
     if not files:

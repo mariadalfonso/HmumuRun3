@@ -451,7 +451,7 @@ def main():
     ap.add_argument("-y", "--year", default="Run3")
     ap.add_argument("--mvavar", default="discrMVA",
                     help="MVA branch name (default: %(default)s, as in "
-                         "prepareFits.SELMVA)")
+                         "config.SELMVA)")
     ap.add_argument("--edges", nargs="+", type=float, default=None,
                     help="bin edges; default 0, 0.1, ... 1.0")
     ap.add_argument("--fix-tails", action="store_true",

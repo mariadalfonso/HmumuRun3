@@ -1,9 +1,9 @@
 """The background orders selected per bin (fitlib/bkg_orders.json, in git), and
 the command that records them from a bias-study run. No ROOT needed.
 
-    python -m fitlib.bkgOrders                       # the table
-    python -m fitlib.bkgOrders --from-run BIAS_bdt1_exp3 --chosen report
-    python -m fitlib.bkgOrders --from-run BIAS_bdt3_order3 --chosen fewzbern3 \\
+    python bkgOrders.py                       # the table
+    python bkgOrders.py --from-run BIAS_bdt1_exp3 --chosen report
+    python bkgOrders.py --from-run BIAS_bdt3_order3 --chosen fewzbern3 \\
         --note "passes at 300 toys; 1000-toy check pending"
 
 An entry (<cat>_<bin>_<year>) holds the order of every multi-order family of
@@ -21,10 +21,10 @@ import glob
 import json
 import os
 
-from . import config
+from fitlib import config
 
 ORDERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                           "bkg_orders.json")
+                           "fitlib", "bkg_orders.json")
 
 
 def read(path=ORDERS_FILE):

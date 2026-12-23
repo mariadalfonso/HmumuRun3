@@ -31,7 +31,7 @@ import os
 
 import ROOT
 
-from fitlib import bdtBins, bkgTable, config, style
+from fitlib import bkgTable, config, style
 from fitlib.backgroundModel import bwz, fewz, mcCore
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
                         chi2_test, pdf_histogram)
@@ -492,7 +492,7 @@ def load_mc_core(args, tag):
         print("\nMC cores : off (--no-mc-core)")
     elif os.path.isfile(mc_file):
         mc_rec = config.read_json(mc_file)
-        bdtBins.check_selection(mc_rec["provenance"], args.category,
+        config.check_selection(mc_rec["provenance"], args.category,
                                 args.bin, os.path.basename(mc_file))
         mc_core = mc_rec["cores"] or None
         print(f"\nMC cores : {', '.join(mc_core or []) or 'none'} "

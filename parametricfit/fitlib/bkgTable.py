@@ -9,7 +9,7 @@ import os
 
 import ROOT
 
-from . import bdtBins, config, style
+from . import config, style
 from . import pdfDefinitions as pdefs
 
 ROW_PX, HEAD_PX, LABEL_PX, CELL_PX = 30, 34, 120, 196
@@ -28,8 +28,8 @@ def bin_number(b):
 def read_bins(wsdir, category, year):
     """{bin: bkgFit.py record}, only fits made with today's BDT cuts"""
     recs = {}
-    cuts = bdtBins.SELMVA.get(category, {})
-    for b in sorted((b for b in cuts if b not in bdtBins.INCLUSIVE),
+    cuts = config.SELMVA.get(category, {})
+    for b in sorted((b for b in cuts if b not in config.INCLUSIVE),
                     key=bin_number):
         path = os.path.join(wsdir, f"Bkg_{category}_{b}_{year}_params.json")
         if not os.path.isfile(path):

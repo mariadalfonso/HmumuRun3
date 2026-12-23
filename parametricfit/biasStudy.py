@@ -45,10 +45,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import ROOT
 
+from bkgOrders import short_name
 from fitlib import pdfDefinitions as pdefs
 from fitlib import config, gof, style
 from fitlib.backgroundModel import corePdf, fewz
-from fitlib.bkgOrders import short_name
 
 fewz.quiet_bin_integrator()
 

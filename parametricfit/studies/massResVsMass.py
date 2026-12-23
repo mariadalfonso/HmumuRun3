@@ -22,7 +22,7 @@ import ROOT
 
 from fitlib import config, style
 from fitlib.config import git_commit, XLOW, XHIGH
-from fitlib.prepareFits import (ROOTFILES_DIR, SELMVA, SIGNAL_TAGS,
+from fitlib.prepareFits import (ROOTFILES_DIR, SIGNAL_TAGS,
                          SIGNAL_YEAR_GROUPS, expand_year, get_signal_files,
                          normalize_year)
 from studies.fitEtaBins import ETA_EDGES, eta_bins
@@ -81,7 +81,7 @@ def parse_args():
                    choices=sorted(SIGNAL_TAGS),
                    help="one or more production modes; several are overlaid "
                         "(default: %(default)s)")
-    p.add_argument("--category", default="ggHcat", choices=sorted(SELMVA),
+    p.add_argument("--category", default="ggHcat", choices=sorted(config.SELMVA),
                    help="snapshot category directory (default: %(default)s)")
     p.add_argument("--rootfiles-dir", default=ROOTFILES_DIR)
     p.add_argument("--file", nargs="+", default=None,

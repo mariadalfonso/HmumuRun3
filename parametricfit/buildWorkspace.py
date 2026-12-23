@@ -23,7 +23,8 @@ import re
 import subprocess
 import sys
 
-from fitlib import bdtBins, bkgOrders, config
+import bkgOrders
+from fitlib import config
 from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
 from fitlib.backgroundModel import corePdf
@@ -209,9 +210,9 @@ def check_inputs(args):
         for nm in names:
             path = os.path.join(args.wsdir, nm)
             if os.path.isfile(path):
-                bdtBins.check_selection(mws.read_json(path)["provenance"],
+                config.check_selection(mws.read_json(path)["provenance"],
                                         args.category, b, nm)
-    print(f"BDT cuts : {bdtBins.SELMVA_SOURCE.get(args.category)}")
+    print(f"BDT cuts : {config.SELMVA_SOURCE.get(args.category)}")
 
 
 def write_yields(args):
@@ -340,7 +341,7 @@ def main():
     ap.add_argument("--orders-file", default=bkgOrders.ORDERS_FILE,
                     help="with --members families: each bin's selected "
                          "orders (default fitlib/bkg_orders.json, written "
-                         "by python -m fitlib.bkgOrders --from-run); a "
+                         "by bkgOrders.py --from-run); a "
                          "family it does not list keeps the bin's F-test "
                          "pick, --order overrides it")
     ap.add_argument("--ftest", action="store_true",

@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 import numpy as np
 import ROOT
 
-from fitlib import bdtBins, config, prepareFits as pf, style
+from fitlib import config, prepareFits as pf, style
 
 MASS = "HiggsCandCorrMass"
 SCORE = "discrMVA"
@@ -262,7 +262,7 @@ def best_partitions(grid, stats, max_bins):
 def current_edges(category):
     """The cut values in force for the category"""
     vals = set()
-    for b, cut in pf.SELMVA.get(category, {}).items():
+    for b, cut in config.SELMVA.get(category, {}).items():
         if re.fullmatch(r"bdt\d+", b):
             vals.update(float(v) for v in re.findall(r"[0-9]*\.[0-9]+", cut))
     return sorted(vals)
@@ -563,7 +563,7 @@ def main():
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-c", "--category", default="ggHcat",
-                    choices=sorted(pf.SELMVA))
+                    choices=sorted(config.SELMVA))
     ap.add_argument("-y", "--year", default="Run3")
     ap.add_argument("--bkg", choices=("mc", "data"), default="mc",
                     help="background from the background MC (default, as "
@@ -674,7 +674,7 @@ def main():
             rows = describe(fe, stats, eff_above)
             z = cur_z = math.sqrt(sum(r["Z2"] for r in rows))
             print(f"\ncurrent  : edges {', '.join(f'{v:g}' for v in cur)} "
-                  f"({pf.SELMVA_SOURCE[args.category]})   Z = {z:.3f}")
+                  f"({config.SELMVA_SOURCE[args.category]})   Z = {z:.3f}")
             print_rows(rows)
             out["current"] = {"edges": [0.0] + cur + [1.0], "Z": z,
                               "bins": rows}
@@ -706,7 +706,7 @@ def main():
                   f"{recommended}; raise --max-bins to look further")
         out["recommended"] = recommended
         print(f"\nrecommended: {recommended} bin(s) (the next gains < "
-              f"{100 * args.min_gain:g}%), as a prepareFits.SELMVA entry:\n  "
+              f"{100 * args.min_gain:g}%), as a SELMVA entry:\n  "
               + json.dumps(out["best"][recommended]["selmva"]))
     k = (args.nbins or out.get("recommended")) if results else None
     if k is not None and k not in results:
@@ -735,13 +735,13 @@ def main():
         apply_split(args, k, out)
     elif k is not None:
         print(f"\n(--apply writes the {k}-bin split to "
-              f"{os.path.relpath(bdtBins.BINS_FILE)})")
+              f"{os.path.relpath(config.BINS_FILE)})")
 
 
 def apply_split(args, k, out):
     """Write the k-bin split to fitlib/bdt_bins.json, with how it was chosen."""
     best = out["best"][k]
-    entries = bdtBins.read_bins_file()
+    entries = config.read_bins_file()
     entry = {
         "bins": best["selmva"],
         "edges": best["edges"],
@@ -752,20 +752,20 @@ def apply_split(args, k, out):
         "scan": {key: out.get(key) for key in
                  ("year", "bkg", "bkg_samples", "grid", "min_bkg",
                   "signal_parity", "modes", "recommended")},
-        "replaces": {b: c for b, c in pf.SELMVA[args.category].items()
-                     if b not in bdtBins.INCLUSIVE},
+        "replaces": {b: c for b, c in config.SELMVA[args.category].items()
+                     if b not in config.INCLUSIVE},
     }
     entry["scan"].update(nbins=k, min_gain=args.min_gain,
                          min_mc_raw=args.min_mc_raw,
                          step=(args.quantile_step if args.grid == "quantile"
                                else args.step))
     entries[args.category] = entry
-    with open(bdtBins.BINS_FILE, "w") as fh:
+    with open(config.BINS_FILE, "w") as fh:
         json.dump(entries, fh, indent=2, sort_keys=True)
         fh.write("\n")
     bins = " ".join(sorted(best["selmva"], key=lambda b: int(b[3:])))
     print(f"\napplied: {k} bins for {args.category} written to "
-          f"{os.path.relpath(bdtBins.BINS_FILE)}")
+          f"{os.path.relpath(config.BINS_FILE)}")
     for b in sorted(best["selmva"], key=lambda b: int(b[3:])):
         print(f"  {b}: {best['selmva'][b]}")
     print("every fit now uses these cuts. Commit the file, and rerun the "

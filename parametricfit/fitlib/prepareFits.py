@@ -5,6 +5,8 @@ import os
 
 import ROOT
 
+from .config import get_selection
+
 ROOTFILES_DIR = f'/work/submit/{getpass.getuser()}/HmumuRun3/ROOTFILES'
 
 ROOT.ROOT.EnableImplicitMT()
@@ -32,10 +34,6 @@ LUMIS = {
     '2025': 110.59,  # C-G
     '2026': 25.31,   # C, B
 }
-
-
-from .bdtBins import (SELMVA, SELMVA_SOURCE, get_selection,  # noqa: F401
-                      selection_record)
 
 # production mode -> file tags
 SIGNAL_TAGS = {

@@ -22,8 +22,8 @@ singularity shell --cleanenv -B /work -B /ceph --nv /work/submit/jaeyserm/softwa
 
 | where | what |
 |---|---|
-| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (`biasDiagnose.py`: why a bias cell fails; `submitBias.py`: on Slurm); `optimizeBins.py`: the BDT bins; `dyCoreCompare.py`: the FEWZ spline against the new FEWZ and DYTurbo DY shapes |
-| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `fewz_smooth.csv` and `dyturbo_smooth.csv` (for `dyCoreCompare.py`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`fitlib/bkgOrders.py`) |
+| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (`biasDiagnose.py`: why a bias cell fails; `submitBias.py`: on Slurm; `bkgOrders.py`: records the orders it selects); `optimizeBins.py`: the BDT bins; `dyCoreCompare.py`: the FEWZ spline against the new FEWZ and DYTurbo DY shapes |
+| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `fewz_smooth.csv` and `dyturbo_smooth.csv` (for `dyCoreCompare.py`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`bkgOrders.py`) |
 | `fitlib/backgroundModel/` | the background PDFs, one module per group of families (list in its `__init__.py`), and `fewz_spline.root` |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
@@ -124,8 +124,8 @@ builds each bin with its own orders (`--order` overrides the file, `--ftest`
 ignores it):
 ```bash
 python buildWorkspace.py -c ggHcat -b bdt3 -y Run3 --wsdir WS_test --members families --order exponential=3   # a test
-python -m fitlib.bkgOrders --from-run BIAS_bdt3_exp3 --chosen report   # record it (any environment)
-python -m fitlib.bkgOrders                                             # the table
+python bkgOrders.py --from-run BIAS_bdt3_exp3 --chosen report   # record it (any environment)
+python bkgOrders.py                                             # the table
 python buildWorkspace.py -c ggHcat -b bdt0 bdt1 bdt2 bdt3 bdt4 -y Run3 --members families
 ```
 `--chosen` is a record only: the limit cards are still built from the

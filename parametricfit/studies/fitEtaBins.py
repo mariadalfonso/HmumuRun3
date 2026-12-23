@@ -21,7 +21,7 @@ import ROOT
 from fitlib import config, signal, style
 from fitlib.signal import fit_one
 from fitlib.config import git_commit, XLOW, XHIGH, BINS_PER_GEV
-from fitlib.prepareFits import (ROOTFILES_DIR, SELMVA, SIGNAL_TAGS,
+from fitlib.prepareFits import (ROOTFILES_DIR, SIGNAL_TAGS,
                          SIGNAL_YEAR_GROUPS, expand_year, get_signal_files,
                          normalize_year)
 
@@ -67,7 +67,7 @@ def parse_args():
                         "(2022, 2023, Run3)")
     p.add_argument("--sig", default="ggH", choices=sorted(SIGNAL_TAGS),
                    help="production mode (default: %(default)s)")
-    p.add_argument("--category", default="ggHcat", choices=sorted(SELMVA),
+    p.add_argument("--category", default="ggHcat", choices=sorted(config.SELMVA),
                    help="snapshot category directory (default: %(default)s)")
     p.add_argument("--rootfiles-dir", default=ROOTFILES_DIR,
                    help="snapshot base dir (default: %(default)s)")

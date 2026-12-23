@@ -22,7 +22,7 @@ import os
 import ROOT
 
 import bkgFit
-from fitlib import bdtBins, config, style
+from fitlib import config, style
 from fitlib.backgroundModel import bwz, corePdf
 from fitlib import makeWorkspaces as mws
 from fitlib import pdfDefinitions as pdefs
@@ -34,7 +34,7 @@ def load_bin(args, b, x):
     rec = config.read_json(os.path.join(args.wsdir, f"Bkg_{tag}_params.json"),
                            missing="run bkgFit.py for this bin first")
     prov = rec["provenance"]
-    bdtBins.check_selection(prov, args.category, b,
+    config.check_selection(prov, args.category, b,
                             f"Bkg_{tag}_params.json")
     if list(prov["window"]) != [config.XLOW, config.XHIGH]:
         raise SystemExit(f"{tag}: window {prov['window']} is not "
