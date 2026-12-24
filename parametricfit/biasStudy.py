@@ -1263,15 +1263,15 @@ def report_single(tag, args):
 
 
 def plot_matrix(summary, outbase, pdf):
-    """Truth x fit matrix of the Bias, failing cells red; on the right each
-    function's worst |Bias| and expected significance"""
+    """Truth x fit matrix of the Bias, failing cells red"""
     truths, fits = summary["truths"], summary["fits"]
     thr, metric = summary["threshold"], summary["metric"]
     nx, ny = len(truths), len(fits)
     cw, ch = 64, 30  # pixels
     # from the top, in pixels
     title_y, head_y = 40, 68
-    left, right, top, bottom = 120, 210, head_y + 14, 104
+    left, top, bottom = 120, head_y + 14, 104
+    right = max(16, 580 - left - cw * nx)  # room for the title
     w, h = left + right + cw * nx, top + bottom + ch * ny
     c = px_canvas(outbase, w, h, (left, right, top, bottom))
     frame = ROOT.TH2F(f"f_{os.path.basename(outbase)}", "",
@@ -1305,28 +1305,6 @@ def plot_matrix(summary, outbase, pdf):
                           "%+.2f" % s["bias"] if "bias" in s else "-")
     frame.Draw("AXIS same")
 
-    def ndc_y(y):
-        return c.GetBottomMargin() + y / float(ny) * (
-            1 - c.GetBottomMargin() - c.GetTopMargin())
-    col = style.latex(13, 43, 12)
-    x0 = 1 - (right - 10.0) / w
-    xs = [x0, x0 + 76.0 / w, x0 + 128.0 / w]
-    col.SetTextColor(ROOT.kGray + 2)
-    for x, head in zip(xs, ("max |Bias|", "Z_{exp}", "")):
-        col.DrawLatex(x, 1 - head_y / float(h), head)
-    for k, f in enumerate(fits):
-        v = summary["functions"][f]
-        y = ndc_y(ny - k - 0.5)
-        col.SetTextColor(ROOT.kBlack)
-        col.DrawLatex(xs[0], y, "%.2f" % v["max_abs_bias"]
-                      if v["max_abs_bias"] is not None else "-")
-        col.DrawLatex(xs[1], y, "%.2f" % v["significance"]
-                      if v["significance"] is not None else "-")
-        label = ("#bf{chosen}" if f == summary["chosen"] else
-                 "usable" if v["pass"] else "fails")
-        col.SetTextColor(ROOT.kBlack if v["pass"] else
-                         ROOT.TColor.GetColor(*PULL_GAUS_RGB))
-        col.DrawLatex(xs[2], y, label)
     lat = style.latex(15, 43, 13)
     lat.DrawLatex(c.GetLeftMargin(), 1 - title_y / float(h),
                   f"{summary['tag']}, #mu_{{inj}} = {summary['r_inj']:g}: "
@@ -1340,7 +1318,7 @@ def plot_matrix(summary, outbase, pdf):
     lat.SetTextAlign(32)
     lat.DrawLatex(c.GetLeftMargin() - 8.0 / w, 1 - head_y / float(h),
                   "fitted with")
-    keep += [txt, col, lat,
+    keep += [txt, lat,
              draw_label_px(w, h, left, w - 10.0,
                            "toys (%.1f TeV)" % style.SQRT_S_TEV)]
     style.save(c, outbase, pdf)
@@ -1598,7 +1576,7 @@ def print_matrix(summary):
           f"single functions, {summary['metric']} Bias, "
           f"|Bias| < {summary['threshold']:g} ===")
     wid = max(9, max(len(t) for t in truths) + 1)
-    print("  " + "fit / truth".ljust(11)
+    print("  " + "fit / truth".ljust(15)
           + "".join(t.rjust(wid) for t in truths)
           + "max|B|".rjust(8) + "Z_exp".rjust(7) + "  status")
     for f in fits:
@@ -1611,7 +1589,7 @@ def print_matrix(summary):
         z = "%.3f" % v["significance"] if v["significance"] is not None else "-"
         st = ("CHOSEN" if f == summary["chosen"] else
               "usable" if v["pass"] else f"fails (worst: {v['worst_truth']})")
-        print(f"  {f:<11}{cells}{mb:>8}{z:>7}  {st}")
+        print(f"  {f:<15}{cells}{mb:>8}{z:>7}  {st}")
     low = [(f, t, s["n_valid"], s["n_toys"]) for f in fits
            for t, s in summary["matrix"][f].items()
            if s["n_toys"] and s["n_valid"] < MIN_VALID_FRAC * s["n_toys"]]
@@ -1631,7 +1609,7 @@ def print_matrix(summary):
                     if s.get("gof", {}).get("n")), gof.GOF_THRESHOLD)
         print(f"\n  goodness of fit of the toy fits: the fraction of toys "
               f"with chi2 p > {thr:g} (median p)")
-        print("  " + "fit / truth".ljust(11)
+        print("  " + "fit / truth".ljust(15)
               + "".join(t.rjust(wid + 5) for t in truths))
         for f in fits:
             cells = ""
@@ -1640,7 +1618,7 @@ def print_matrix(summary):
                 cells += (("%3.0f%% (%.2f)" % (100 * g["frac_pass"],
                                                g["median_p"]))
                           if g.get("n") else "-").rjust(wid + 5)
-            print(f"  {f:<11}{cells}")
+            print(f"  {f:<15}{cells}")
         missing = sum(1 for f in fits for s in summary["matrix"][f].values()
                       if s.get("gof", {}).get("files_without"))
         if missing:

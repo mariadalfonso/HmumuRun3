@@ -1,5 +1,5 @@
 """Fit the frozen cores (mcexp, mcpow, mcdy; backgroundModel/mcCore.py) to the
-Drell-Yan MC, per BDT bin. In conda, before bkgFit.py --extra-models.
+Drell-Yan MC, per BDT bin. In conda, before bkgFit.py.
 
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --all-bkg-mc

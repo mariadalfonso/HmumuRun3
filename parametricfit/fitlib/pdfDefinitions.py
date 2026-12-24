@@ -75,7 +75,7 @@ BKG_FAMILIES = {
     "bernstein": [f"bern{o}" for o in range(1, 6)],
     "exponential": [f"exp{n}" for n in (1, 2, 3)],
     "power": [f"pow{n}" for n in (1, 2, 3)],
-    **dyCore.FAMILIES,                  # dyexp, dypow
+    **dyCore.FAMILIES,                  # dyturbo_epoly, dyturbo_pow
     **bwz.FAMILIES,                     # bwzbern, bwzgamma, bwzredux
     **dyBern.FAMILIES,                  # fewzbern, dyturbo_bern
     **empirical.FAMILIES,               # landbern, epoly, powpoly
@@ -83,22 +83,17 @@ BKG_FAMILIES = {
 }
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
-# Run 2 note, Sec. 5.3, without exp and pow + constant (bkgFit.py --all-run2)
-RUN2_FAMILIES = [
-    "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5
-    "bernstein", "exponential", "power",                    # 5.6-5.8
-    "landbern",                                             # 5.11
-]
-# bkgFit.py's default: the note's single-function bias study (Sec. 6.4.1)
+# what bkgFit.py fits; the numbers are the Run 2 note's equations
 DEFAULT_FAMILIES = [
-    "bwzredux", "bwzgamma", "fewzbern",                     # 5.3-5.5
+    "bwzredux", "bwzbern", "fewzbern",                      # 5.3, 5.1, 5.5
     "exponential", "power", "landbern",                     # 5.7, 5.8, 5.11
+    *dyCore.FAMILIES, "dyturbo_bern",
+    *mcCore.FAMILIES,                                       # need an MC core
 ]
-assert set(DEFAULT_FAMILIES) <= set(RUN2_FAMILIES)
-# beyond the note (bkgFit.py --extra-models)
-EXTRA_FAMILIES = [*dyCore.FAMILIES, "dyturbo_bern", "epoly", "powpoly",
-                  *mcCore.FAMILIES]
-assert sorted(RUN2_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
+# only with bkgFit.py --extra-models
+EXTRA_FAMILIES = ["bwzgamma", "bernstein",                  # 5.2, 5.6
+                  "epoly", "powpoly"]
+assert sorted(DEFAULT_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
 
 
 def family_members(families):
@@ -106,7 +101,7 @@ def family_members(families):
 
 
 def member_order(name):
-    """bern5 -> 5; bwz -> 0"""
+    """exp3 -> 3; bwz -> 0"""
     digits = name[len(name.rstrip("0123456789")):]
     return int(digits) if digits else 0
 
@@ -123,7 +118,7 @@ def family_member(fam, order):
 # c_k = p_k^2, recorded in every fit JSON
 BERN_COEFFICIENTS = "squared"
 # the core each family is built on, recorded in every fit JSON
-CORE_FILES = {"dyexp": dyCore.CORE_CSV, "dypow": dyCore.CORE_CSV,
+CORE_FILES = {"dyturbo_epoly": dyCore.CORE_CSV, "dyturbo_pow": dyCore.CORE_CSV,
               **dyBern.CORES}
 
 
@@ -149,8 +144,8 @@ FAMILY_LABEL = {
     "power": "S-Pow{n}",
     "landbern": "Landau #times Bern{n}",
     "dyturbo_bern": "DYTurbo #times Bern{n}",
-    "dyexp": "DY #times epoly{n}",
-    "dypow": "DY #times Pow{n}",
+    "dyturbo_epoly": "DYTurbo #times epoly{n}",
+    "dyturbo_pow": "DYTurbo #times Pow{n}",
     "epoly": "epoly{n}",
     "powpoly": "PowPoly{n}",
     "mcexp": "MC 2Exp #times epoly{n}",

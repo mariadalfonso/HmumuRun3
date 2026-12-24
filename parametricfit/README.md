@@ -23,7 +23,7 @@ singularity shell --cleanenv -B /work -B /ceph --nv /work/submit/jaeyserm/softwa
 | where | what |
 |---|---|
 | top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `corePdfFit.py`, `buildWorkspace.py`, `biasStudy.py` (`biasDiagnose.py`: why a bias cell fails; `submitBias.py`: on Slurm; `bkgOrders.py`: records the orders it selects); `optimizeBins.py`: the BDT bins; `dyCoreCompare.py`: the old FEWZ spline against the FEWZ and DYTurbo DY shapes |
-| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `dyturbo_smooth.csv` (the core of `dyexp`/`dypow`/`dyturbo_bern`), `fewz_smooth.csv` (that of `fewzbern`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`bkgOrders.py`) |
+| `fitlib/` | shared code (list in `fitlib/__init__.py`); data: `dyturbo_smooth.csv` (the core of `dyturbo_epoly`/`dyturbo_pow`/`dyturbo_bern`), `fewz_smooth.csv` (that of `fewzbern`), `bdt_bins.json` (`optimizeBins.py --apply`), `bkg_orders.json` (`bkgOrders.py`) |
 | `fitlib/backgroundModel/` | the background PDFs, one module per group of families (list in its `__init__.py`), and `fewz_spline.root` (`dyCoreCompare.py` only) |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
@@ -52,14 +52,13 @@ for b in bdt0 bdt1 bdt2; do python bkgFit.py -c ggHcat -b $b -y Run3; done
 - `sigFit.py`: a double-sided Crystal Ball per production mode, shape frozen
   (`CMS_scale_m`, `CMS_res_m` float as nuisances). Shape from the 2022–2024
   MC; 2025–2026 use 2024's yield per fb⁻¹.
-- `bkgFit.py`: fits the sidebands (110–120, 130–150 GeV) with the six
-  families of the note's single-function bias study (Sec. 6.4.1): BWZRedux,
-  BWZGamma, FEWZ × Bern, S-exp, S-pow, Landau × Bern. `--all-run2` adds
-  BWZ × Bern and Bernstein (Sec. 5.3); `--extra-models` adds
-  `dyexp`/`dypow`/`dyturbo_bern` (DYTurbo core), `epoly`/`powpoly`
-  (`dyexp`/`dypow` without the core) and, after `mcCoreFit.py`,
-  `mcexp`/`mcpow`/`mcdy`. Look for `CHECK THIS FIT` in the output. Each run also redraws the note's Table 6.13 over the bins fitted
-  so far.
+- `bkgFit.py`: fits the sidebands (110–120, 130–150 GeV) with BWZRedux,
+  BWZ × Bern, FEWZ × Bern, S-exp, S-pow, Landau × Bern,
+  `dyturbo_epoly`/`dyturbo_pow`/`dyturbo_bern` (DYTurbo core) and, after
+  `mcCoreFit.py`, `mcexp`/`mcpow`/`mcdy`. `--extra-models` adds BWZGamma,
+  Bernstein and `epoly`/`powpoly` (`dyturbo_epoly`/`dyturbo_pow` without the
+  core). Look for `CHECK THIS FIT` in the output. Each run also redraws the
+  note's Table 6.13 over the bins fitted so far.
 
 How `bkgFit.py` chooses:
 - One order per family by F-test, among the orders that pass the χ²

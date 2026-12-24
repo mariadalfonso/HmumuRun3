@@ -1,7 +1,7 @@
 """The Drell-Yan core families, core(m) * correction(m):
 
-    dyexp<n>  core * exp(a1*T1(t) + ... + an*Tn(t))
-    dypow<n>  core * (m/125)^(a0 + a1*t + ... + a(n-1)*t^(n-1))
+    dyturbo_epoly<n>  core * exp(a1*T1(t) + ... + an*Tn(t))
+    dyturbo_pow<n>    core * (m/125)^(a0 + a1*t + ... + a(n-1)*t^(n-1))
 
 t is the window mapped onto [-1, 1]. The core is the DYTurbo prediction,
 fitlib/dyturbo_smooth.csv; it has no free parameter. csv_expr, also used by
@@ -28,11 +28,11 @@ MAX_ORDER = 4
 MREF = 125.0  # the cores are 1 here
 COEF_RANGE = (-10.0, 10.0)  # start at 0
 
+FAMILIES = {fam: [f"{fam}{n}" for n in range(1, MAX_ORDER + 1)]
+            for fam in ("dyturbo_epoly", "dyturbo_pow")}
 # number of free parameters
-NPAR = {**{f"dyexp{n}": n for n in range(1, MAX_ORDER + 1)},
-        **{f"dypow{n}": n for n in range(1, MAX_ORDER + 1)}}
-FAMILIES = {"dyexp": [f"dyexp{n}" for n in range(1, MAX_ORDER + 1)],
-            "dypow": [f"dypow{n}" for n in range(1, MAX_ORDER + 1)]}
+NPAR = {name: n for names in FAMILIES.values()
+        for n, name in enumerate(names, 1)}
 
 LUMI_RANGE = (70.0, 190.0)
 # (charge, weak isospin T3, Chebyshev coefficients of the luminosity)
@@ -179,21 +179,18 @@ def create_pdfs(x, tag):
 
     params, pdfs = {}, {}
     for n in range(1, MAX_ORDER + 1):
-        params[f"dyexp_a{n}"] = RooRealVar(f"dyexp_a{n}_{tag}", f"dyexp_a{n}",
-                                           0., *COEF_RANGE)
-        params[f"dypow_a{n - 1}"] = RooRealVar(f"dypow_a{n - 1}_{tag}",
-                                               f"dypow_a{n - 1}",
-                                               0., *COEF_RANGE)
+        for key in (f"dyturbo_epoly_a{n}", f"dyturbo_pow_a{n - 1}"):
+            params[key] = RooRealVar(f"{key}_{tag}", key, 0., *COEF_RANGE)
     for n in range(1, MAX_ORDER + 1):
-        pdfs[f"dyexp{n}"] = exp_cheb(
-            x, f"dyexp{n}", tag, core, cheb,
-            [params[f"dyexp_a{i}"] for i in range(1, n + 1)])
+        pdfs[f"dyturbo_epoly{n}"] = exp_cheb(
+            x, f"dyturbo_epoly{n}", tag, core, cheb,
+            [params[f"dyturbo_epoly_a{i}"] for i in range(1, n + 1)])
 
         coefs = RooArgList(x)
         for i in range(n):
-            coefs.add(params[f"dypow_a{i}"])
+            coefs.add(params[f"dyturbo_pow_a{i}"])
         expo = " + ".join(f"@{i + 1}" + f"*{t}" * i for i in range(n))
-        pdfs[f"dypow{n}"] = RooGenericPdf(
-            f"dypow{n}_{tag}", f"dypow{n}",
+        pdfs[f"dyturbo_pow{n}"] = RooGenericPdf(
+            f"dyturbo_pow{n}_{tag}", f"dyturbo_pow{n}",
             f"{core}*TMath::Power(@0/{MREF!r},{expo})", coefs)
     return pdfs, params

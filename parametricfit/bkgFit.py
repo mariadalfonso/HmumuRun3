@@ -7,9 +7,9 @@ F-test-selected envelope. In conda (ROOT >= 6.28).
 
   1. Per family, the lowest order whose successor is not justified at
      p < F_THRESHOLD, among the orders with a chi2 p-value above
-     GOF_THRESHOLD; a family with none is left out. Families: the six of the
-     Run 2 note's bias study, more with --all-run2 and --extra-models (mc*:
-     run mcCoreFit.py first).
+     GOF_THRESHOLD; a family with none is left out. Families:
+     DEFAULT_FAMILIES of pdfDefinitions.py (mc*: run mcCoreFit.py first),
+     more with --extra-models.
   2. The envelope is every family's pick, ordered by NLL + 0.5 * npar.
      --single keeps one function instead (family_choice is unchanged); it
      overwrites the JSON in --wsdir.
@@ -439,27 +439,19 @@ def parse_args():
                     help="BDT bin label; pass \"\" to reproduce the "
                          "double-underscore tag the existing datacards use")
     ap.add_argument("-y", "--year", default="Run3")
-    ap.add_argument("--all-run2", action="store_true",
-                    help="the families of the Run 2 note's Sec. 5.3 "
-                         "(RUN2_FAMILIES), not only the six of its bias "
-                         "study (DEFAULT_FAMILIES): adds bwzbern, "
-                         "bernstein")
     ap.add_argument("--extra-models", action="store_true",
-                    help="add the families beyond the Run 2 note "
-                         "(EXTRA_FAMILIES in pdfDefinitions): dyexp, "
-                         "dypow, dyturbo_bern, epoly, powpoly, and "
-                         "mcexp/mcpow/mcdy if mcCoreFit.py has run")
+                    help="add bwzgamma, bernstein, epoly and powpoly "
+                         "(EXTRA_FAMILIES in pdfDefinitions)")
     ap.add_argument("--candidates", nargs="+", default=None,
                     help="fit exactly these members instead (overrides "
-                         "--all-run2 and --extra-models)")
+                         "--extra-models)")
     ap.add_argument("--wsdir", default=None,
                     help="fit JSONs and workspaces (default WS_<year>)")
     ap.add_argument("--mc-core", default=None,
                     help="frozen MC cores from mcCoreFit.py (default "
                          "<wsdir>/MCcore_<tag>.json, if it exists)")
     ap.add_argument("--no-mc-core", action="store_true",
-                    help="with --extra-models: leave out the "
-                         "mcexp/mcpow/mcdy families")
+                    help="leave out the mcexp/mcpow/mcdy families")
     ap.add_argument("--strict-status", action="store_true",
                     help="Minuit status 0 only (default: 0 or 1, a valid "
                          "minimum whose covariance was forced "
@@ -486,10 +478,7 @@ def load_mc_core(args, tag):
     """(file, frozen MC cores or None)"""
     mc_file = args.mc_core or os.path.join(args.wsdir, f"MCcore_{tag}.json")
     mc_core = None
-    if not (args.candidates or args.extra_models):
-        print("\nMC cores : not used (Run 2 families; --extra-models "
-              "adds the MC-tuned cores)")
-    elif args.no_mc_core:
+    if args.no_mc_core:
         print("\nMC cores : off (--no-mc-core)")
     elif os.path.isfile(mc_file):
         mc_rec = config.read_json(mc_file)
@@ -515,7 +504,7 @@ def fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb, mc_core):
         names = args.candidates
     else:
         names = pdefs.family_members(
-            (pdefs.RUN2_FAMILIES if args.all_run2 else pdefs.DEFAULT_FAMILIES)
+            pdefs.DEFAULT_FAMILIES
             + (pdefs.EXTRA_FAMILIES if args.extra_models else []))
     absent = [nm for nm in names if not available(nm)]
     if args.candidates and absent:
@@ -573,7 +562,7 @@ def pick_families(fits, failed, gof_ok):
         if pick is None:
             if tried:  # no order passes the GOF
                 rejected[fam] = {n: fits[n]["pvalue"] for n in tried}
-                print(f"  {fam:<12} no order passes the GOF ("
+                print(f"  {fam:<13} no order passes the GOF ("
                       + ", ".join(f"{n} p={fits[n]['pvalue']:.4f}"
                                   for n in tried) + "): not used")
             continue
@@ -581,18 +570,18 @@ def pick_families(fits, failed, gof_ok):
         ftests[fam] = steps
         for st in steps:
             if st.get("gof_failed"):
-                print(f"  {fam:<12} {'':>6}    {st['to']:<6} GOF "
+                print(f"  {fam:<13} {'':>6}    {st['to']:<6} GOF "
                       f"p={st['gof_pvalue']:.4f}: skipped")
                 continue
             if st.get("failed"):
-                print(f"  {fam:<12} {st['from']:>6} -> {st['to']:<6} "
+                print(f"  {fam:<13} {st['from']:>6} -> {st['to']:<6} "
                       f"fit failed (status {st['status']}): stop here")
                 continue
-            print(f"  {fam:<12} {st['from']:>6} -> {st['to']:<6} "
+            print(f"  {fam:<13} {st['from']:>6} -> {st['to']:<6} "
                   f"2dNLL={st['2dNLL']:7.2f} dnpar={st['dnpar']} "
                   f"p={st['pvalue']:.4f}  "
                   f"{'justified' if st['justified'] else 'NOT justified'}")
-        print(f"  {fam:<12} -> {pick}  (GOF p={fits[pick]['pvalue']:.4f})")
+        print(f"  {fam:<13} -> {pick}  (GOF p={fits[pick]['pvalue']:.4f})")
     if not chosen:
         raise SystemExit("no candidate passed the goodness-of-fit cut; "
                          "inspect the fits before lowering GOF_THRESHOLD")
@@ -637,8 +626,7 @@ def main():
     if args.candidates:
         model_set = "candidates"
     else:
-        model_set = ("run2" if args.all_run2 else "bias6") + (
-            "+extra" if args.extra_models else "")
+        model_set = "default" + ("+extra" if args.extra_models else "")
 
     style.setup_style()
     if args.bins_per_gev:

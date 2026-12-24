@@ -94,8 +94,7 @@ CENTRES = centres(NBINS)
 IN_SR = (CENTRES > SR_LO) & (CENTRES < SR_HI)
 SB_RANGE = "btLow,btHigh"
 
-DEFAULT_FUNCTIONS = ["bwzredux3", "bwzgamma", "fewzbern3", "exp3", "pow3",
-                     "landbern3"]
+DEFAULT_FUNCTIONS = ["bwzredux3", "fewzbern3", "exp3", "pow3", "landbern3"]
 SYNTH_COEFS = (0.95, 0.93, 0.97)    # FEWZ x Bern3's c_k = p_k^2
 SYNTH_SIGNAL = {"mu": 125.0, "sigma": 1.7, "alphaL": 1.5, "nL": 5.0,
                 "alphaR": 1.5, "nR": 5.0}
@@ -613,13 +612,13 @@ def step_closure(cfg, args):
     toys = (run_jobs(cfg, job_cell, [(f, f, params, r, args.ntoys, args.seed)
                                      for f in names for r in args.inject],
                      args.jobs) if args.ntoys else [None] * len(asimov))
-    print(f"\n{'function':<11}{'r_inj':>6}{'Asimov':>9}{'pull mean':>16}"
+    print(f"\n{'function':<15}{'r_inj':>6}{'Asimov':>9}{'pull mean':>16}"
           f"{'pull width':>15}{'valid':>10}")
     out, good = [], True
     for (f, r), a, t in zip([(f, r) for f in names for r in args.inject],
                             asimov, toys):
         ok = "bias" in a and abs(a["bias"]) < CLOSURE
-        line = f"{f:<11}{r:>6g}" + ("%+9.3f" % a["bias"] if "bias" in a
+        line = f"{f:<15}{r:>6g}" + ("%+9.3f" % a["bias"] if "bias" in a
                                     else "        -")
         if t and "bias" in t:
             ok &= (abs(t["bias"]) < 3 * t["bias_err"]
@@ -641,7 +640,7 @@ def step_closure(cfg, args):
 
 def step_minima(cfg, args):
     fits = sideband_fits(cfg, args, args.starts)
-    print(f"\n{'function':<11}{'status':>7}{'gain on order below':>21}"
+    print(f"\n{'function':<15}{'status':>7}{'gain on order below':>21}"
           f"{'missed 2dNLL':>14}{'120-130 yield':>15}")
     for f, r in fits.items():
         copy = r["gain"] is not None and r["gain"] < MISSED
@@ -649,7 +648,7 @@ def step_minima(cfg, args):
                 f"   <-- a copy of {r['below']}" if copy else
                 "   <-- not the best minimum")
         gain = "-" if r["gain"] is None else "%.2f" % r["gain"]
-        print(f"{f:<11}{r['status']:>7}{gain:>21}{r['missed']:>14.2f}"
+        print(f"{f:<15}{r['status']:>7}{gain:>21}{r['missed']:>14.2f}"
               f"{r['sr_shift']:>+10.2f} rtN" + note)
     print(f"pass: missed 2dNLL < {MISSED}, over {args.starts} starts. "
           "120-130 yield: the shift from the chain's fit to the best one, "
@@ -665,7 +664,7 @@ def step_template(cfg, args):
                      args.jobs)
     at125 = MH_SCAN.index(125.0)
     out, noise = {}, []
-    print(f"\n{'function':<11}{'npar':>5}{'S/sigma at 125':>16}"
+    print(f"\n{'function':<15}{'npar':>5}{'S/sigma at 125':>16}"
           f"{'max |S|/sigma':>15}{'at mH':>7}{'less 1 sigma_T':>16}"
           f"{'sigma':>8}{'sigma_T':>9}{'chi2 p':>10}")
     for f, s in zip(names, scans):
@@ -683,7 +682,7 @@ def step_template(cfg, args):
               and s["chi2_p"] > MIN_CHI2_P)
         r125, p125 = ratio[at125], s["points"][at125]
         sigma = p125["hi"] or p125["lo"] or p125["hesse"]
-        print(f"{f:<11}{pdefs.BKG_NPAR[f]:>5}"
+        print(f"{f:<15}{pdefs.BKG_NPAR[f]:>5}"
               + ("%+16.3f" % r125 if r125 is not None else "-".rjust(16))
               + f"{worst[0]:>15.3f}{worst[1]:>7.0f}{max_less:>16.3f}"
               f"{sigma:>8.0f}{p125['template_error']:>9.0f}"
@@ -867,9 +866,9 @@ def step_toys(cfg, args):
 
 def print_cells(matrix, names, text):
     wid = max(9, max(map(len, names)) + 1)
-    print("fit / truth".ljust(12) + "".join(n.rjust(wid) for n in names))
+    print("fit / truth".ljust(15) + "".join(n.rjust(wid) for n in names))
     for f in names:
-        print(f.ljust(12) + "".join(text(matrix[f][t], f, t).rjust(wid)
+        print(f.ljust(15) + "".join(text(matrix[f][t], f, t).rjust(wid)
                                     for t in names))
 
 
