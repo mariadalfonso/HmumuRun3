@@ -440,8 +440,9 @@ def parse_args():
                          "double-underscore tag the existing datacards use")
     ap.add_argument("-y", "--year", default="Run3")
     ap.add_argument("--extra-models", action="store_true",
-                    help="add bwzgamma, bernstein, epoly and powpoly "
-                         "(EXTRA_FAMILIES in pdfDefinitions)")
+                    help="add bwzgamma, bernstein, dyturbo_epoly, "
+                         "dyturbo_pow, epoly and powpoly (EXTRA_FAMILIES in "
+                         "pdfDefinitions)")
     ap.add_argument("--candidates", nargs="+", default=None,
                     help="fit exactly these members instead (overrides "
                          "--extra-models)")

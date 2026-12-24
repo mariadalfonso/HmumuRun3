@@ -53,12 +53,12 @@ for b in bdt0 bdt1 bdt2; do python bkgFit.py -c ggHcat -b $b -y Run3; done
   (`CMS_scale_m`, `CMS_res_m` float as nuisances). Shape from the 2022–2024
   MC; 2025–2026 use 2024's yield per fb⁻¹.
 - `bkgFit.py`: fits the sidebands (110–120, 130–150 GeV) with BWZRedux,
-  BWZ × Bern, FEWZ × Bern, S-exp, S-pow, Landau × Bern,
-  `dyturbo_epoly`/`dyturbo_pow`/`dyturbo_bern` (DYTurbo core) and, after
-  `mcCoreFit.py`, `mcexp`/`mcpow`/`mcdy`. `--extra-models` adds BWZGamma,
-  Bernstein and `epoly`/`powpoly` (`dyturbo_epoly`/`dyturbo_pow` without the
-  core). Look for `CHECK THIS FIT` in the output. Each run also redraws the
-  note's Table 6.13 over the bins fitted so far.
+  BWZ × Bern, FEWZ × Bern, DYTurbo × Bern, S-exp, S-pow, Landau × Bern and,
+  after `mcCoreFit.py`, `mcexp`/`mcpow`/`mcdy`. `--extra-models` adds
+  BWZGamma, Bernstein, `dyturbo_epoly`/`dyturbo_pow` (DYTurbo core) and
+  `epoly`/`powpoly` (the same two without the core). Look for
+  `CHECK THIS FIT` in the output. Each run also redraws the note's Table 6.13
+  over the bins fitted so far.
 
 How `bkgFit.py` chooses:
 - One order per family by F-test, among the orders that pass the χ²

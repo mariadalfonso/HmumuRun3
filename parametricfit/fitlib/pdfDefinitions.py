@@ -87,12 +87,12 @@ FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 DEFAULT_FAMILIES = [
     "bwzredux", "bwzbern", "fewzbern",                      # 5.3, 5.1, 5.5
     "exponential", "power", "landbern",                     # 5.7, 5.8, 5.11
-    *dyCore.FAMILIES, "dyturbo_bern",
+    "dyturbo_bern",
     *mcCore.FAMILIES,                                       # need an MC core
 ]
 # only with bkgFit.py --extra-models
 EXTRA_FAMILIES = ["bwzgamma", "bernstein",                  # 5.2, 5.6
-                  "epoly", "powpoly"]
+                  *dyCore.FAMILIES, "epoly", "powpoly"]
 assert sorted(DEFAULT_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
 
 
