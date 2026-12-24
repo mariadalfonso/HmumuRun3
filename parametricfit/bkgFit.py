@@ -440,10 +440,10 @@ def parse_args():
                          "double-underscore tag the existing datacards use")
     ap.add_argument("-y", "--year", default="Run3")
     ap.add_argument("--all-run2", action="store_true",
-                    help="every family of the Run 2 note's Sec. 5.3 "
+                    help="the families of the Run 2 note's Sec. 5.3 "
                          "(RUN2_FAMILIES), not only the six of its bias "
                          "study (DEFAULT_FAMILIES): adds bwzbern, "
-                         "bernstein, expconst, powconst")
+                         "bernstein")
     ap.add_argument("--extra-models", action="store_true",
                     help="add the families beyond the Run 2 note "
                          "(EXTRA_FAMILIES in pdfDefinitions): dyexp, "

@@ -78,17 +78,16 @@ BKG_FAMILIES = {
     **dyCore.FAMILIES,                  # dyexp, dypow
     **bwz.FAMILIES,                     # bwzbern, bwzgamma, bwzredux
     **dyBern.FAMILIES,                  # fewzbern, dyturbo_bern
-    **empirical.FAMILIES,               # expconst, powconst, landbern,
-                                        # epoly, powpoly
+    **empirical.FAMILIES,               # landbern, epoly, powpoly
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
 }
 FAMILY_OF = {m: f for f, ms in BKG_FAMILIES.items() for m in ms}
 
-# Run 2 note, Sec. 5.3 (bkgFit.py --all-run2)
+# Run 2 note, Sec. 5.3, without exp and pow + constant (bkgFit.py --all-run2)
 RUN2_FAMILIES = [
     "bwzbern", "bwzgamma", "bwzredux", "fewzbern",          # 5.1-5.5
     "bernstein", "exponential", "power",                    # 5.6-5.8
-    "expconst", "powconst", "landbern",                     # 5.9-5.11
+    "landbern",                                             # 5.11
 ]
 # bkgFit.py's default: the note's single-function bias study (Sec. 6.4.1)
 DEFAULT_FAMILIES = [
@@ -148,8 +147,6 @@ FAMILY_LABEL = {
     "bernstein": "Bern{n}",
     "exponential": "S-Exp{n}",
     "power": "S-Pow{n}",
-    "expconst": "Exp + const",
-    "powconst": "Pow + const",
     "landbern": "Landau #times Bern{n}",
     "dyturbo_bern": "DYTurbo #times Bern{n}",
     "dyexp": "DY #times epoly{n}",

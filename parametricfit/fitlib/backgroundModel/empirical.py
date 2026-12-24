@@ -3,8 +3,6 @@
     bern1-5      Bernstein                                              (5.6)
     exp1-3       sum of exponentials                                    (5.7)
     pow1-3       sum of power laws                                      (5.8)
-    expconst     f + (1 - f) e^(a (m - 125))                            (5.9)
-    powconst     f + (1 - f) (m/125)^a                                  (5.10)
     landbern1-4  Landau(m; mZ, S_FIXED) * Bern_n(m)                     (5.11)
 
 and beyond it, dyCore.py's families without the core:
@@ -15,7 +13,6 @@ and beyond it, dyCore.py's families without the core:
 t is the window mapped onto [-1, 1]. epoly1 is exp1 and powpoly1 is pow1. The
 log of each is linear in the a's, so the background-only NLL has one minimum.
 
-5.9 and 5.10 are written about 125 GeV, or f is ~1e-11 and cannot be fitted.
 The Landau width is fixed: the window sees only the tail, and a free width was
 unconstrained and biased the fits. NPAR and FAMILIES leave out bern, exp and
 pow, which are in pdfDefinitions.py.
@@ -31,23 +28,15 @@ from .bwz import (BERN_INIT, BERN_RANGE, BERN_STEP, add_var, bern_products,
                   window_u)
 from .dyCore import COEF_RANGE, MZ, cheb_t, cheb_terms, exp_cheb
 
-MREF = 125.0
 MAX_ORDER = 4
 
-# start, range and first Minuit step
-F_INIT, F_RANGE, F_STEP = 0.05, (0.0, 1.0), 0.01  # the constant
-EA_INIT, EA_RANGE, EA_STEP = -0.05, (-1.0, 1.0), 1e-3
-PA_INIT, PA_RANGE, PA_STEP = -5.0, (-50.0, 50.0), 0.05
 S_FIXED = 1.0  # Landau width, GeV
 POWER_RANGE = (-20.0, 20.0)  # powpoly_a0; the other a's: COEF_RANGE
 
-NPAR = {"expconst": 2, "powconst": 2,
-        **{f"{fam}{n}": n for fam in ("landbern", "epoly", "powpoly")
-           for n in range(1, MAX_ORDER + 1)}}
-FAMILIES = {"expconst": ["expconst"],
-            "powconst": ["powconst"],
-            **{fam: [f"{fam}{n}" for n in range(1, MAX_ORDER + 1)]
-               for fam in ("landbern", "epoly", "powpoly")}}
+FAMILIES = {fam: [f"{fam}{n}" for n in range(1, MAX_ORDER + 1)]
+            for fam in ("landbern", "epoly", "powpoly")}
+NPAR = {name: n for names in FAMILIES.values()
+        for n, name in enumerate(names, 1)}
 
 
 def create_sum_pdfs(x, tag):
@@ -172,18 +161,6 @@ def create_pdfs(x, tag):
     """(pdfs, params) of the families in FAMILIES"""
     params, pdfs = {}, {}
     var = functools.partial(add_var, params, tag)
-
-    f = var("expconst_f", F_INIT, F_RANGE, F_STEP)
-    a = var("expconst_a", EA_INIT, EA_RANGE, EA_STEP)
-    pdfs["expconst"] = RooGenericPdf(
-        f"expconst_{tag}", "expconst",
-        f"(@1+(1-@1)*exp(@2*(@0-{MREF!r})))", RooArgList(x, f, a))
-
-    f = var("powconst_f", F_INIT, F_RANGE, F_STEP)
-    a = var("powconst_a", PA_INIT, PA_RANGE, PA_STEP)
-    pdfs["powconst"] = RooGenericPdf(
-        f"powconst_{tag}", "powconst",
-        f"(@1+(1-@1)*TMath::Power(@0/{MREF!r},@2))", RooArgList(x, f, a))
 
     bern = [var(f"landbern_c{k}", BERN_INIT, BERN_RANGE, BERN_STEP)
             for k in range(1, MAX_ORDER + 1)]
