@@ -1,21 +1,24 @@
-"""Compare Drell-Yan m_mumu shapes with the FEWZ spline the fit uses. In conda.
+"""Compare Drell-Yan m_mumu shapes with the FEWZ spline the fits used
+before fewz_smooth.csv. In conda.
 
     python dyCoreCompare.py --shapes-only --plotdir ../../DY_core/plots
     python dyCoreCompare.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
 
-    fewz_cur   backgroundModel/fewz_spline.root
+    fewz_old   backgroundModel/fewz_spline.root (NNLO QCD, NLO EW; from
+               flashggFinalFit, Background/DYshapes, commit f7924bd)
     fewz_new   fewz_smooth.csv      (mass, sigma), in fitlib/ or --csv-dir
     dyturbo    dyturbo_smooth.csv
 
 Writes in --plotdir:
 
-    DYcore_shapes.png          the shapes and their ratio to fewz_cur (no MC)
+    DYcore_shapes.png          the shapes and their ratio to fewz_old (no MC)
     DYcore_raw_<tag>.png       the DY MC with each shape, not fitted
     DYcore_bern<n>_<tag>.png   each shape x Bern_n fitted to the MC (--order)
     DYcore_<tag>.json          chi2, p-values and coefficients
 """
 
 import argparse
+import ctypes
 import os
 import random
 from datetime import datetime, timezone
@@ -25,21 +28,24 @@ import ROOT
 
 import mcCoreFit
 from fitlib import config, style
-from fitlib.backgroundModel import fewz, integration
+from fitlib.backgroundModel import integration
 from fitlib.backgroundModel.bwz import (BERN_INIT, BERN_RANGE, BERN_STEP,
                                         bernstein)
 
 DEFAULT_CSV_DIR = os.path.dirname(os.path.abspath(config.__file__))
 CSV_FILES = {"fewz_new": "fewz_smooth.csv", "dyturbo": "dyturbo_smooth.csv"}
+FEWZ_FILE = os.path.join(os.path.dirname(integration.__file__),
+                         "fewz_spline.root")
+SPLINE = "fewz_spline"
 KNOT_STEP = 0.25  # GeV between spline knots
 
 # key -> (legend label, colour), in drawing order
 PREDICTIONS = {
-    "fewz_cur": ("FEWZ (current)", (0, 0, 0)),
+    "fewz_old": ("FEWZ (old)", (0, 0, 0)),
     "fewz_new": ("FEWZ (new)", (42, 120, 214)),
     "dyturbo": ("DYTurbo", (235, 104, 52)),
 }
-REFERENCE = "fewz_cur"
+REFERENCE = "fewz_old"
 
 SHAPE_STEP = 0.05  # GeV, for the drawn curves
 RATIO_RANGE = (0.82, 1.12)
@@ -71,8 +77,8 @@ def csv_spline(path, name):
 
 
 def load_predictions(csv_dir):
-    f = ROOT.TFile.Open(fewz.FEWZ_FILE)
-    sp = f.Get(fewz.SPLINE).Clone(REFERENCE)
+    f = ROOT.TFile.Open(FEWZ_FILE)
+    sp = f.Get(SPLINE).Clone(REFERENCE)
     f.Close()
     out = {REFERENCE: sp}
     for key, fname in CSV_FILES.items():
@@ -139,7 +145,7 @@ def plot_shapes(splines, outbase, pdf_too):
         mg.Add(g, "L")
         sig, kpow, _ = stats[k]
         norm = (f"#sigma = {sig:.3g} pb" if k == REFERENCE else
-                f"#sigma/#sigma_{{cur}} = {sig / sig_ref:.3g}")
+                f"#sigma/#sigma_{{old}} = {sig / sig_ref:.3g}")
         leg.AddEntry(g, f"{label(k)}:  {norm},  k = {kpow:.2f}", "l")
         keep.append(g)
     leg.AddEntry(ROOT.nullptr, f"#sigma: integral over {win} GeV", "")
@@ -178,10 +184,41 @@ def plot_shapes(splines, outbase, pdf_too):
     del keep, guides
 
 
+def spline_to_expr(sp, lo, hi, m="@0"):
+    """A TSpline3 over [lo, hi] as a formula string in `m`, 1 at 125 GeV: one
+    cubic per knot interval"""
+    if not sp.GetXmin() <= lo < hi <= sp.GetXmax():
+        raise RuntimeError(f"fit window {lo}-{hi} GeV is outside the "
+                           f"spline {sp.GetName()} ({sp.GetXmin()}-"
+                           f"{sp.GetXmax()} GeV)")
+    norm = sp.Eval(125.0)
+    pieces = []
+    for i in range(sp.GetNp() - 1):
+        x0, y, b, c, d = (ctypes.c_double() for _ in range(5))
+        sp.GetCoeff(i, x0, y, b, c, d)
+        x1, y1 = ctypes.c_double(), ctypes.c_double()
+        sp.GetKnot(i + 1, x1, y1)
+        if x1.value > lo and x0.value < hi:
+            pieces.append((x0.value, x1.value,
+                           *(v.value / norm for v in (y, b, c, d))))
+
+    terms = []
+    for k, (x0, x1, y, b, c, d) in enumerate(pieces):
+        cond = []
+        if k > 0:
+            cond.append(f"({m}>={x0!r})")
+        if k < len(pieces) - 1:
+            cond.append(f"({m}<{x1!r})")
+        dx = f"({m}-{x0!r})"
+        poly = f"({y!r}+{dx}*({b!r}+{dx}*({c!r}+{dx}*{d!r})))"
+        terms.append("*".join(cond + [poly]))
+    return "(" + "+".join(terms) + ")"
+
+
 def make_pdfs(x, key, sp, order, tag):
     """(spline alone, spline x Bern_order, its free coefficients)"""
     lo, hi = x.getMin(), x.getMax()
-    core = fewz.spline_to_expr(sp, lo, hi)
+    core = spline_to_expr(sp, lo, hi)
     raw = integration.use_bin_integrator(ROOT.RooGenericPdf(
         f"{key}_raw_{tag}", label(key), core, ROOT.RooArgList(x)))
     pars = []
@@ -275,7 +312,7 @@ def run_bin(args, binMVA, splines, rng):
             "git_commit": config.git_commit(), "tag": tag,
             "window": [config.XLOW, config.XHIGH],
             "dy_only": args.dy_only, "order": args.order,
-            "sources": {REFERENCE: fewz.FEWZ_FILE,
+            "sources": {REFERENCE: FEWZ_FILE,
                         **{k: os.path.join(args.csv_dir, v)
                            for k, v in CSV_FILES.items()}},
         },

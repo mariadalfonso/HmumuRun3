@@ -74,7 +74,7 @@ import ROOT
 
 from fitlib import config, style
 from fitlib import pdfDefinitions as pdefs
-from fitlib.backgroundModel import fewz, integration
+from fitlib.backgroundModel import dyBern, integration
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.ERROR)
@@ -201,6 +201,8 @@ def load_config(args):
     if unknown:
         raise SystemExit(f"unknown functions {unknown}; known: "
                          f"{', '.join(sorted(pdefs.BKG_NPAR))}")
+    if args.json:
+        pdefs.check_cores(prov, cfg["functions"], args.json)
     # the event counts of the toys and Asimovs, not of the sideband fits
     cfg["nbkg"] = nbkg * args.lumi_scale
     cfg["nsig"] = args.lumi_scale * sum(s["yield"]
@@ -257,7 +259,7 @@ class BiasModel:
         if cfg["coarse_norm"]:
             for name, pdf in (*self.bkg["pdfs"].items(),
                               *self.bkg["components"].items()):
-                if name not in fewz.NPAR:
+                if name not in dyBern.NPAR:
                     pdf.setIntegratorConfig()   # RooFit's default
         self.S = ROOT.RooRealVar("S", "signal events", 0.0, -1.0, 1.0)
         self.B = ROOT.RooRealVar("B", "background events", cfg["nbkg"],

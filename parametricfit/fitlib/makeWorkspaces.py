@@ -128,6 +128,7 @@ def build_bkg(category, tag, bkgjson, wsdir, wsfile, members="envelope",
     prov = rec["provenance"]
     x = pdefs.observable(category, prov["window"])
     names = bkg_members(rec, members, orders, bkgjson)
+    pdefs.check_cores(prov, names, bkgjson)
 
     mc_core = (rec["mc_core"] or {}).get("cores")
     keep, store = [], ROOT.RooArgList()
@@ -150,6 +151,7 @@ def build_core_bkg(category, tag, corejson, wsdir, wsfile):
     prov = rec["provenance"]
     x = pdefs.observable(category, prov["window"])
     year = prov["year"]
+    pdefs.check_cores(prov, rec["members"], corejson)
     keep, store = [], ROOT.RooArgList()
     for core in rec["members"]:
         core_pdf, ck = corePdf.create_core(x, category, year, core)

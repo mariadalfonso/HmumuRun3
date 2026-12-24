@@ -198,7 +198,8 @@ def sideband_chi2(x, h, pdf, sb_idx, norm_full, npar):
 
 # Bernstein parameters are <prefix><k>_<tag>
 BERN_COEF = {"bernstein": "bern_c", "bwzbern": "bwzbern_c",
-             "fewzbern": "fewzbern_c", "landbern": "landbern_c"}
+             "fewzbern": "fewzbern_c", "dyturbo_bern": "dyturbo_bern_c",
+             "landbern": "landbern_c"}
 # exp / pow sums: the fraction of the order below's terms
 SUM_FRAC = {"exp2": "exp_c1", "exp3": "exp_c2",
             "pow2": "frac1", "pow3": "frac2"}
@@ -446,8 +447,8 @@ def parse_args():
     ap.add_argument("--extra-models", action="store_true",
                     help="add the families beyond the Run 2 note "
                          "(EXTRA_FAMILIES in pdfDefinitions): dyexp, "
-                         "dypow, epoly, powpoly, and mcexp/mcpow/mcdy if "
-                         "mcCoreFit.py has run")
+                         "dypow, dyturbo_bern, epoly, powpoly, and "
+                         "mcexp/mcpow/mcdy if mcCoreFit.py has run")
     ap.add_argument("--candidates", nargs="+", default=None,
                     help="fit exactly these members instead (overrides "
                          "--all-run2 and --extra-models)")
@@ -521,7 +522,7 @@ def fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb, mc_core):
         raise SystemExit(f"no MC core for {absent}; run mcCoreFit.py")
     names = [nm for nm in names if available(nm)]
     print(f"\nfitting {len(names)} candidates on the sideband")
-    print(f"{'model':<11}{'npar':>5}{'NLL':>14}{'chi2/ndf':>10}"
+    print(f"{'model':<15}{'npar':>5}{'NLL':>14}{'chi2/ndf':>10}"
           f"{'p(chi2)':>9}{'f_sb':>8}{'status':>8}")
     fits, failed = {}, {}
     below = lower_order()
@@ -533,7 +534,7 @@ def fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb, mc_core):
             f = fit_candidate(x, data, nm, tag, sb_range, mc_core, seed,
                               args.accept)
         except Exception as exc:
-            print(f"{nm:<11}  failed: {exc}")
+            print(f"{nm:<15}  failed: {exc}")
             failed[nm] = {"status": -1, "error": str(exc)}
             continue
         f.update(sideband_chi2(x, h, f["pdf"], sb_idx,
@@ -547,7 +548,7 @@ def fit_all(args, x, data, h, tag, sb_range, sb_idx, n_sb, mc_core):
         if "retried" in f["start"]:
             flag += "  (" + f["start"].split("retried ", 1)[1].strip("()") \
                 + " retry)"
-        print(f"{nm:<11}{f['npar']:>5}{f['nll']:>14.2f}"
+        print(f"{nm:<15}{f['npar']:>5}{f['nll']:>14.2f}"
               f"{f['chi2_ndf']:>10.3f}{f['pvalue']:>9.3f}"
               f"{f['sb_fraction']:>8.3f}{f['status']:>8}{flag}")
         (fits if ok else failed)[nm] = f
@@ -605,7 +606,7 @@ def rank_picks(fits, chosen):
     picks = sorted(set(chosen.values()), key=lambda n: fits[n]["nll_pen"])
     print(f"\npenalised NLL = NLL + {NLL_PENALTY_PER_PAR:g} * npar")
     for nm in picks:
-        print(f"  {nm:<11} {fits[nm]['nll_pen']:14.2f}  "
+        print(f"  {nm:<15} {fits[nm]['nll_pen']:14.2f}  "
               f"(+{fits[nm]['nll_pen'] - fits[picks[0]]['nll_pen']:.2f})")
     print(f"\nenvelope : {', '.join(picks)}   (best fit: {picks[0]})")
     return picks
@@ -726,6 +727,7 @@ def main():
             nll_penalty_per_par=NLL_PENALTY_PER_PAR,
             bernstein_coefficients=pdefs.BERN_COEFFICIENTS,
             landau_width=pdefs.empirical.S_FIXED,
+            core_files=pdefs.CORE_FILES,
             model_set=model_set,
             background_model="single" if args.single else "envelope",
             observable=x.GetName(), data_file=os.path.basename(datafile)),

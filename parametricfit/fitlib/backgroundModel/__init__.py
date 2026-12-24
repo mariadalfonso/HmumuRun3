@@ -5,8 +5,9 @@ fitlib/pdfDefinitions.py; its create_bkg_pdf builds any one by name.
              Landau x Bernstein (Run 2 note eqs. 5.6-5.11); epoly, powpoly
              (--extra-models)
   bwz        Breit-Wigner Z families (5.1-5.4), shared Bernstein helpers
-  fewz       FEWZ spline x Bernstein (5.5)
-  dyCore     dyexp, dypow: LO Drell-Yan core (--extra-models)
+  dyBern     fewzbern: FEWZ core x Bernstein (5.5); dyturbo_bern: the same
+             with DYTurbo's (--extra-models)
+  dyCore     dyexp, dypow: DYTurbo core (--extra-models)
   mcCore     mcexp, mcpow, mcdy: cores fitted to MC (--extra-models)
   corePdf    Run 2 core-PDF (Sec. 6.4.2), corePdfFit.py
 

@@ -2,7 +2,8 @@
 as formulas (RooGenericPdf) numerically, and its default is too coarse.
 
     set_integration_precision  its standard integrator, to INT_EPS
-    use_bin_integrator         a fixed midpoint rule, for fewz.py's spline
+    use_bin_integrator         a fixed midpoint rule, for dyCoreCompare.py's
+                               splines
 
 Both are stored in workspaces with the pdf.
 Exponentials and Bernsteins have exact integrals and need neither.

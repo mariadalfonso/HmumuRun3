@@ -5,8 +5,8 @@ import ROOT
 from ROOT import RooArgList, RooRealVar
 
 from . import config
-from .backgroundModel import (bwz, dyCore, empirical, fewz, integration,
-                              mcCore)
+from .backgroundModel import (bwz, dyBern, dyCore, empirical,
+                              integration, mcCore)
 
 
 class PDFDefinitions:
@@ -19,7 +19,7 @@ class PDFDefinitions:
         Keep the whole returned dict, or PyROOT deletes the pdfs' inputs."""
         pdfs, params, components, formulas = empirical.create_sum_pdfs(x, tag)
 
-        for mod in (dyCore, bwz, fewz, empirical):
+        for mod in (dyCore, bwz, dyBern, empirical):
             more_pdfs, more_params = mod.create_pdfs(x, tag)
             pdfs.update(more_pdfs)
             params.update(more_params)
@@ -65,7 +65,7 @@ BKG_NPAR = {
     **{f"pow{n}": 2 * n - 1 for n in (1, 2, 3)},
     **dyCore.NPAR,
     **bwz.NPAR,
-    **fewz.NPAR,
+    **dyBern.NPAR,
     **empirical.NPAR,
     **mcCore.NPAR,  # needs an MC core file
 }
@@ -77,7 +77,7 @@ BKG_FAMILIES = {
     "power": [f"pow{n}" for n in (1, 2, 3)],
     **dyCore.FAMILIES,                  # dyexp, dypow
     **bwz.FAMILIES,                     # bwzbern, bwzgamma, bwzredux
-    **fewz.FAMILIES,                    # fewzbern
+    **dyBern.FAMILIES,                  # fewzbern, dyturbo_bern
     **empirical.FAMILIES,               # expconst, powconst, landbern,
                                         # epoly, powpoly
     **mcCore.FAMILIES,                  # mcexp, mcpow, mcdy
@@ -97,7 +97,8 @@ DEFAULT_FAMILIES = [
 ]
 assert set(DEFAULT_FAMILIES) <= set(RUN2_FAMILIES)
 # beyond the note (bkgFit.py --extra-models)
-EXTRA_FAMILIES = [*dyCore.FAMILIES, "epoly", "powpoly", *mcCore.FAMILIES]
+EXTRA_FAMILIES = [*dyCore.FAMILIES, "dyturbo_bern", "epoly", "powpoly",
+                  *mcCore.FAMILIES]
 assert sorted(RUN2_FAMILIES + EXTRA_FAMILIES) == sorted(BKG_FAMILIES)
 
 
@@ -122,6 +123,20 @@ def family_member(fam, order):
 
 # c_k = p_k^2, recorded in every fit JSON
 BERN_COEFFICIENTS = "squared"
+# the core each family is built on, recorded in every fit JSON
+CORE_FILES = {"dyexp": dyCore.CORE_CSV, "dypow": dyCore.CORE_CSV,
+              **dyBern.CORES}
+
+
+def check_cores(prov, names, what):
+    """Stop if `what`'s fits of `names` were made with other cores."""
+    rec = prov.get("core_files", {})
+    old = [n for n in names if FAMILY_OF.get(n) in CORE_FILES
+           and rec.get(FAMILY_OF[n]) != CORE_FILES[FAMILY_OF[n]]]
+    if old:
+        raise SystemExit(f"{what}: {', '.join(old)} fitted with another core "
+                         f"than the present one; rerun bkgFit.py (or "
+                         f"corePdfFit.py), in a new --wsdir")
 
 
 # plot labels (Run 2 note, Table 6.13); {n}: the member's number
@@ -136,13 +151,14 @@ FAMILY_LABEL = {
     "expconst": "Exp + const",
     "powconst": "Pow + const",
     "landbern": "Landau #times Bern{n}",
-    "dyexp": "DY #times ExpCheb{n}",
+    "dyturbo_bern": "DYTurbo #times Bern{n}",
+    "dyexp": "DY #times epoly{n}",
     "dypow": "DY #times Pow{n}",
-    "epoly": "ExpCheb{n}",
+    "epoly": "epoly{n}",
     "powpoly": "PowPoly{n}",
-    "mcexp": "MC 2Exp #times ExpCheb{n}",
-    "mcpow": "MC 2Pow #times ExpCheb{n}",
-    "mcdy": "MC DY #times ExpCheb{n}",
+    "mcexp": "MC 2Exp #times epoly{n}",
+    "mcpow": "MC 2Pow #times epoly{n}",
+    "mcdy": "MC DY #times epoly{n}",
 }
 MEMBER_LABEL = {"bwz": "BWZ"}
 

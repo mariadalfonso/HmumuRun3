@@ -3,17 +3,29 @@
     dyexp<n>  core * exp(a1*T1(t) + ... + an*Tn(t))
     dypow<n>  core * (m/125)^(a0 + a1*t + ... + a(n-1)*t^(n-1))
 
-t is the window mapped onto [-1, 1]. The core is the LO q qbar -> gamma*/Z ->
-mu mu cross section for u, d, s with their parton luminosities, ported from
-flashggFinalFit's RooDYCore.cc; it has no free parameter.
+t is the window mapped onto [-1, 1]. The core is the DYTurbo prediction,
+fitlib/dyturbo_smooth.csv; it has no free parameter. csv_expr, also used by
+dyBern.py, writes a CSV as exp(polynomial in t): a spline makes the fits 20
+times slower and follows the CSV's own noise.
+
+core_value and core_expr are the LO core, which mcCore.py's mcdy still uses:
+the q qbar -> gamma*/Z -> mu mu cross section for u, d, s with their parton
+luminosities, ported from flashggFinalFit's RooDYCore.cc.
 """
 
+import bisect
+import csv
+import functools
 import math
+import os
 
 from ROOT import RooArgList, RooGenericPdf, RooRealVar
 
+CSV_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CORE_CSV = "dyturbo_smooth.csv"
+CSV_DEGREE = 9  # within 3e-5 of the DYTurbo CSV, 8e-4 of the FEWZ one
 MAX_ORDER = 4
-MREF = 125.0  # the core is 1 here
+MREF = 125.0  # the cores are 1 here
 COEF_RANGE = (-10.0, 10.0)  # start at 0
 
 # number of free parameters
@@ -51,7 +63,7 @@ def _couplings(q, t3):
 
 
 def core_value(m):
-    """The core, unnormalised, as RooDYCore::evaluate()"""
+    """The LO core, unnormalised, as RooDYCore::evaluate()"""
     lo, hi = LUMI_RANGE
     u = (2 * m - (lo + hi)) / (hi - lo)
     s = m * m
@@ -88,7 +100,7 @@ def _horner(coefs, var):
 
 
 def core_expr(m="@0"):
-    """The core as a formula string in `m`, 1 at MREF"""
+    """The LO core as a formula string in `m`, 1 at MREF"""
     lo, hi = LUMI_RANGE
     u = f"((2*{m}-{lo + hi!r})/{hi - lo!r})"
     per_coupling = [[0.0] * 7 for _ in range(3)]
@@ -105,6 +117,37 @@ def core_expr(m="@0"):
     chi_z = f"({k * k!r}*{s}*{s}/{d})"
     norm = core_value(MREF)
     return f"(({p_gam}+{p_int}*{chi_int}+{p_z}*{chi_z})/{s}/{norm!r})"
+
+
+@functools.lru_cache(maxsize=None)
+def csv_coefs(name, lo, hi, n_nodes=400):
+    """Chebyshev coefficients in t of a CSV's log(sigma) over [lo, hi], from
+    its values at the Chebyshev nodes"""
+    with open(os.path.join(CSV_DIR, name)) as fh:
+        rows = [(float(m), math.log(float(s)))
+                for m, s in list(csv.reader(fh))[1:]]
+    if not rows[0][0] <= lo < hi <= rows[-1][0]:
+        raise RuntimeError(f"{name} does not cover {lo}-{hi} GeV")
+    masses = [m for m, _ in rows]
+    th = [math.pi * (j + 0.5) / n_nodes for j in range(n_nodes)]
+    y = []
+    for a in th:
+        m = 0.5 * (lo + hi) + 0.5 * (hi - lo) * math.cos(a)
+        i = min(bisect.bisect_right(masses, m), len(rows) - 1)
+        (m0, y0), (m1, y1) = rows[i - 1], rows[i]
+        y.append(y0 + (y1 - y0) * (m - m0) / (m1 - m0))
+    return [(1 if k == 0 else 2) / n_nodes
+            * sum(v * math.cos(k * a) for v, a in zip(y, th))
+            for k in range(CSV_DEGREE + 1)]
+
+
+def csv_expr(name, lo, hi, m="@0"):
+    """fitlib/<name>'s shape over [lo, hi] as a formula string in `m`, 1 at
+    MREF"""
+    pw = _cheb_to_power(csv_coefs(name, lo, hi))
+    t = (2 * MREF - (lo + hi)) / (hi - lo)
+    pw[0] -= sum(c * t ** k for k, c in enumerate(pw))
+    return f"exp({_horner(pw, cheb_t(m, lo, hi))})"
 
 
 def cheb_t(m, lo, hi):
@@ -129,8 +172,8 @@ def exp_cheb(x, name, tag, core, cheb, coefs):
 
 def create_pdfs(x, tag):
     """(pdfs, params) of every member in x"""
-    core = core_expr("@0")
     lo, hi = x.getMin(), x.getMax()
+    core = csv_expr(CORE_CSV, lo, hi)
     t = cheb_t("@0", lo, hi)
     cheb = cheb_terms(t)
 
