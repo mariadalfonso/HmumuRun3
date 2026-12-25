@@ -1,65 +1,46 @@
-"""
-makeWorkspaces.py -- build the Combine input workspaces from the fit JSONs.
+"""One bin's Combine inputs from the fit JSONs: the models, then the datacard.
+Run by buildWorkspace.py in the Combine container. Nothing is refitted.
 
-Step two of two. The fits run in conda (ROOT >= 6.28): sigFit.py and
-bkgFit.py write every fitted number to JSON, and bkgFit.py also writes the
-data as a plain TH1D. This script runs inside the Combine container, rebuilds
-the PDFs from those numbers with the classes the container has, and writes
-the workspaces bwsHrare.py reads, with tag = "<cat>_<bin>_<year>":
+    python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024
+    python -m fitlib.makeWorkspaces -c ggHcat -b bdt0 -y Run3 --members families
+    python -m fitlib.makeWorkspaces -c ggHcat -b bdt0 -y Run3 --only card
 
-    Signal_<tag>_workspace.root   crystal_ball_<tag>_<mode>  (+ _norm)
-    Bkg_<tag>_workspace.root      multipdf_<tag>_bkg, pdfindex_<tag>,
-                                  multipdf_<tag>_bkg_norm, datahist_<tag>
+Writes, with tag = <cat>_<bin>_<year> (the last three with _families or _core
+for those --members):
 
-Why the split: the container's ROOT (6.22) has no RooCrystalBall, and RooFit
-objects written by a newer ROOT are not guaranteed to read back in it; and
-before 6.28, Range("sbLow,sbHigh") normalises each sideband separately,
-which breaks the blinded background fit. Numbers and a TH1D cross between
-versions safely, and nothing is refitted here.
+    Signal_<tag>_workspace.root      crystal_ball_<tag>_<mode>, _norm
+    Bkg_<tag>_workspace.root         multipdf_<tag>_bkg, _norm, pdfindex_<tag>,
+                                     datahist_<tag>
+    datacard_<tag>.txt
+    workspace_<tag>_workspace.root   what the card points to
 
-The signal Signal_<tag>_workspace.root written by sigFit.py in conda is
-OVERWRITTEN with the container-readable version.
-
-Usage (inside the Combine container, from parametricfit/)
------
-    python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024 --wsdir WS_2024
-    python -m fitlib.makeWorkspaces -c ggHcat -b incl -y 2024 --only bkg
-
-buildWorkspace.py runs it for every bin; call it directly only to debug.
+The models are rebuilt from numbers because the container's ROOT (6.22) has no
+RooCrystalBall and may not read a newer ROOT's RooFit objects.
 """
 
 import argparse
-import json
 import os
 
 import ROOT
 
 from . import config
 from . import pdfDefinitions as pdefs
+from .backgroundModel import corePdf
 
 ROOT.gROOT.SetBatch(True)
 ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
 
 
 def read_json(path):
-    if not os.path.isfile(path):
-        raise SystemExit(f"missing {path}; run the conda fit step first")
-    with open(path) as fh:
-        return json.load(fh)
+    return config.read_json(path, missing="run the conda fit step first")
 
 
-def observable(category, window):
-    """The mass observable, named as sigFit.py, bkgFit.py and bwsHrare.py
-    expect."""
-    x = ROOT.RooRealVar(f"mh{category}", "m_{#mu#mu}", *window)
-    x.setRange("full", *window)
-    return x
+MEMBERS_SUFFIX = {"envelope": "", "families": "_families", "core": "_core"}
 
 
 def pin(var, value, const=True):
-    """Set a parameter to its fitted value. setVal clamps silently to the
-    range, so if a value sits outside the rebuilt bounds (they should
-    match the fit's), widen the range rather than move the value."""
+    """Set a parameter to its fitted value, widening the range if needed
+    (setVal clamps silently)."""
     lo, hi = var.getMin(), var.getMax()
     if not lo <= value <= hi:
         print(f"  note: {var.GetName()} = {value:.4g} outside "
@@ -70,10 +51,9 @@ def pin(var, value, const=True):
 
 
 def build_signal(category, tag, sigjson, wsfile):
-    """One frozen DSCB per production mode, with the shape nuisances left
-    floating for Combine -- the same content sigFit.py writes."""
+    """One fixed DSCB per production mode, its nuisances floating"""
     rec = read_json(sigjson)
-    x = observable(category, rec["provenance"]["fit_range"])
+    x = pdefs.observable(category, rec["provenance"]["fit_range"])
     w = ROOT.RooWorkspace("w", "workspace")
     keep = []
     for mode, r in sorted(rec["fits"].items()):
@@ -107,27 +87,111 @@ def build_signal(category, tag, sigjson, wsfile):
     print(f"wrote {wsfile}")
 
 
-def build_bkg(category, tag, bkgjson, wsdir, wsfile):
-    """The RooMultiPdf envelope, each member at its sideband-fit values
-    with its parameters floating, plus the floating norm and the data."""
+def passes_gof(rec, name):
+    c = rec["candidates"].get(name)
+    return c is not None and c["pvalue"] > rec["provenance"]["gof_threshold"]
+
+
+def bkg_members(rec, members, orders=None, source=""):
+    """The multipdf members in pdfindex order: bkgFit.py's envelope, or every
+    family's pick. orders {family: N} replaces picks; a family whose order
+    fails the goodness of fit here is left out."""
+    if members == "envelope":
+        return list(rec["envelope"])
+    env = list(rec["family_picks"])
+    cand = rec["candidates"]
+    gof = rec["provenance"]["gof_threshold"]
+    choice = dict(rec["family_choice"])
+    for fam, n in (orders or {}).items():
+        if fam not in choice:
+            print(f"  !! --order {fam}={n}: no F-test pick in "
+                  f"{source or 'the JSON'}; {fam} left out of this bin")
+            continue
+        nm = pdefs.family_member(fam, n)
+        why = ("no converged fit" if nm not in cand else
+               None if passes_gof(rec, nm) else
+               "GOF p=%.4f <= %g" % (cand[nm]["pvalue"], gof))
+        if why:
+            print(f"  !! --order {fam}={n}: {nm} has {why} in "
+                  f"{source or 'the JSON'}; {fam} left out of this bin")
+            del choice[fam]
+            continue
+        choice[fam] = nm
+    fam_of = pdefs.FAMILY_OF
+    return [choice[fam_of[n]] for n in env if fam_of[n] in choice]
+
+
+def build_bkg(category, tag, bkgjson, wsdir, wsfile, members="envelope",
+              orders=None):
+    """The RooMultiPdf at the sideband-fit values, its norm and the data"""
     rec = read_json(bkgjson)
     prov = rec["provenance"]
-    x = observable(category, prov["window"])
+    x = pdefs.observable(category, prov["window"])
+    names = bkg_members(rec, members, orders, bkgjson)
+    pdefs.check_cores(prov, names, bkgjson)
 
-    mc_core = (rec.get("mc_core") or {}).get("cores")   # mc* members
+    mc_core = (rec["mc_core"] or {}).get("cores")
     keep, store = [], ROOT.RooArgList()
-    for nm in rec["envelope"]:
+    for nm in names:
         pdf, k = pdefs.create_bkg_pdf(x, tag, nm, mc_core)
-        fitted = rec["candidates"][nm]["params"]
-        for p in k["params"]:
-            if p.GetName() not in fitted:
-                raise SystemExit(f"{bkgjson}: no fitted value for "
-                                 f"{p.GetName()} ({nm})")
-            pin(p, fitted[p.GetName()]["value"], const=False)
+        pin_all(k["params"], rec["candidates"][nm]["params"], bkgjson, nm)
         store.add(pdf)
         keep.append((pdf, k))
 
     cat = ROOT.RooCategory(f"pdfindex_{tag}", f"pdfindex_{tag}")
+    write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names,
+              "" if members == "envelope" else
+              f"   (all families; envelope = {', '.join(rec['envelope'])})")
+
+
+def build_core_bkg(category, tag, corejson, wsdir, wsfile):
+    """The core-PDF: each core x this bin's SMF. Core parameters and index are
+    named for the category, so text2workspace shares them across bins."""
+    rec = read_json(corejson)
+    prov = rec["provenance"]
+    x = pdefs.observable(category, prov["window"])
+    year = prov["year"]
+    pdefs.check_cores(prov, rec["members"], corejson)
+    keep, store = [], ROOT.RooArgList()
+    for core in rec["members"]:
+        core_pdf, ck = corePdf.create_core(x, category, year, core)
+        pin_all(ck["params"], rec["core_params"][core], corejson, core)
+        pdf, smf, k = corePdf.create_member(x, core_pdf, core, tag,
+                                            prov["smf_order"])
+        pin_all(smf, rec["smf_params"][core], corejson, f"{core} SMF")
+        store.add(pdf)
+        keep.append((core_pdf, ck, pdf, smf, k))
+    index = prov["index"]
+    cat = ROOT.RooCategory(index, index)
+    write_bkg(tag, x, cat, store, rec, wsdir, wsfile, rec["members"],
+              f"   (core-PDF: cores shared as {prov['core_tag']}, index "
+              f"{index}, SMF order {prov['smf_order']})")
+
+
+def pin_all(pars, fitted, source, what):
+    """Set every parameter to its fitted value, still floating."""
+    for p in pars:
+        if p.GetName() not in fitted:
+            raise SystemExit(f"{source}: no fitted value for "
+                             f"{p.GetName()} ({what})")
+        pin(p, fitted[p.GetName()]["value"], const=False)
+
+
+def read_data_hist(path, tag):
+    fin = ROOT.TFile.Open(path)
+    if not fin or fin.IsZombie():
+        raise SystemExit(f"cannot open {path}")
+    h = fin.Get(f"data_{tag}")
+    if not h:
+        raise SystemExit(f"{path} has no data_{tag}")
+    h.SetDirectory(0)
+    fin.Close()
+    return h
+
+
+def write_bkg(tag, x, cat, store, rec, wsdir, wsfile, names, note):
+    """Write multipdf_<tag>_bkg over `store`, its norm and the data."""
+    prov = rec["provenance"]
     multi = ROOT.RooMultiPdf(f"multipdf_{tag}_bkg", "multipdf", cat, store)
 
     nrm_cfg = rec["normalization"]
@@ -136,27 +200,132 @@ def build_bkg(category, tag, bkgjson, wsdir, wsfile):
     nrm = ROOT.RooRealVar(f"multipdf_{tag}_bkg_norm",
                           f"multipdf_{tag}_bkg_norm", norm_val,
                           lo * norm_val, hi * norm_val)
-    nrm.setConstant(False)              # Combine profiles it
+    nrm.setConstant(False)
 
-    datafile = os.path.join(wsdir, prov["data_file"])
-    fin = ROOT.TFile.Open(datafile)
-    if not fin or fin.IsZombie():
-        raise SystemExit(f"cannot open {datafile}")
-    h = fin.Get(f"data_{tag}")
-    if not h:
-        raise SystemExit(f"{datafile} has no data_{tag}")
-    h.SetDirectory(0)
-    fin.Close()
+    h = read_data_hist(os.path.join(wsdir, prov["data_file"]), tag)
     data = ROOT.RooDataHist(f"datahist_{tag}", "data", ROOT.RooArgList(x), h)
 
     w = ROOT.RooWorkspace("w", "w")
-    for obj in (cat, multi, nrm, data):  # data is FULL range, for data_obs
+    for obj in (cat, multi, nrm, data):  # data: full range
         getattr(w, "import")(obj, ROOT.RooFit.Silence())
     w.writeToFile(wsfile)
-    print(f"  multipdf_{tag}_bkg        {', '.join(rec['envelope'])}")
+    print(f"  multipdf_{tag}_bkg        {', '.join(names)}{note}")
     print(f"  multipdf_{tag}_bkg_norm   = {norm_val:.1f}, floating")
     print(f"  datahist_{tag}            {data.sumEntries():.0f} events")
     print(f"wrote {wsfile}")
+
+
+# ---- the datacard
+
+# processes of each category, the background last
+PROCESSES = {
+    "ggHcat":  ["ggH", "qqH", "VH", "ttH", "bkgGF"],
+    "VBFcat":  ["ggH", "qqH", "VH", "ttH", "bkgVBF"],
+    "Zinvcat": ["qqH", "VH", "ttH", "bkgV"],
+    "VLcat":   ["VH", "ttH", "bkgV"],
+    "VHcat":   ["VH", "ttH", "bkgV"],
+    "TTLcat":  ["VH", "ttH", "bkgtth"],
+    "TTHcat":  ["ttH", "bkgtth"],
+}
+# Combine: <= 0 for signals, 1 for the background
+PROCESS_ID = {"ggH": 0, "qqH": -1, "VH": -2, "ttH": -3}
+SIGNAL_LNN = (("lumi_13p6TeV \tlnN ", 1.016), ("BR_mm   \tlnN ", 1.012))
+CARD_RULE = "-------------------------------------\n"
+
+
+def open_workspace(path):
+    """(file, its workspace); keep the file alive"""
+    f = ROOT.TFile.Open(path, "READ")
+    if not f or f.IsZombie():
+        raise SystemExit(f"cannot open {path}")
+    return f, f.Get("w")
+
+
+def write_datacard(category, tag, sigfile, bkgfile, wsfile, cardfile, index):
+    """The bin's card and the workspace `wsfile` it points to. wsfile goes into
+    the card as given: pass it relative to where combine runs."""
+    if category not in PROCESSES:
+        raise SystemExit(f"unknown category {category}")
+    procs = PROCESSES[category]
+    is_bkg = {p: p.startswith("bkg") for p in procs}
+    pdf_name = {p: f"multipdf_{tag}_bkg" if is_bkg[p] else
+                f"crystal_ball_{tag}_{p}" for p in procs}
+    fsig, wsig = open_workspace(sigfile)
+    fbkg, wbkg = open_workspace(bkgfile)
+
+    w = ROOT.RooWorkspace("w", "w")
+    w.factory(f"mh{category}[{config.XLOW:g},{config.XHIGH:g}]")
+    obs = ROOT.RooArgSet(w.var(f"mh{category}"))
+    out = [CARD_RULE, "imax 1 number of channels\n",
+           f"jmax {len(procs) - 1} number of background minus 1\n",
+           "kmax * number of nuisance parameters\n", CARD_RULE]
+
+    # shape nuisances (floating in the signal workspace) must be declared as
+    # unit Gaussians, or Combine floats them freely
+    nuisances = []
+    for p in procs:
+        pdf = (wbkg if is_bkg[p] else wsig).pdf(pdf_name[p])
+        if not pdf:
+            raise SystemExit(f"{bkgfile if is_bkg[p] else sigfile} has no "
+                             f"{pdf_name[p]}")
+        getattr(w, "import")(pdf)
+        if not is_bkg[p]:
+            for par in pdf.getParameters(obs):
+                if not par.isConstant() and par.GetName() not in nuisances:
+                    nuisances.append(par.GetName())
+        out.append(f"shapes\t{p}\t{tag}\t{wsfile}\tw:{pdf_name[p]}\n")
+    data = wbkg.data(f"datahist_{tag}")
+    data.SetName(f"observed_data_{tag}")
+    getattr(w, "import")(data)
+    out.append(f"shapes\tdata_obs\t{tag}\t{wsfile}\t"
+               f"w:observed_data_{tag}\n")
+
+    out += [CARD_RULE, f"bin\t{tag}\n", "observation\t-1\n", CARD_RULE]
+
+    def row(head, cell):
+        out.append(head + "".join("\t" + cell(p) for p in procs) + "\n")
+
+    row("bin\t\t", lambda p: tag)
+    row("process\t\t", lambda p: p)
+    row("process\t\t", lambda p: "1" if is_bkg[p] else str(PROCESS_ID[p]))
+    # the background's yield is the rateParam below
+    row("rate\t\t", lambda p: "1" if is_bkg[p] else
+        "%6f" % wsig.obj(pdf_name[p] + "_norm").getVal())
+    out.append(CARD_RULE)
+    for p in procs:
+        if is_bkg[p]:
+            norm = pdf_name[p] + "_norm"
+            out.append(f"{norm}\trateParam\t{tag}\t{p}\t"
+                       f"\t{wbkg.var(norm).getVal():.6f}")
+    out.append("\n")
+    for name, val in SIGNAL_LNN:
+        row(name, lambda p: "-" if is_bkg[p] else "%.3f" % val)
+    out += [f"{n} \tparam \t0 \t1\n" for n in nuisances]
+    out += [CARD_RULE, "\n", f"{index} discrete\n"]
+
+    w.writeToFile(wsfile)
+    with open(cardfile, "w") as fh:
+        fh.writelines(out)
+    fsig.Close()
+    fbkg.Close()
+    print(f"wrote {wsfile}\nwrote {cardfile}")
+
+
+def parse_orders(items):
+    """["fewzbern=3"] -> {"fewzbern": 3}; ValueError if there is none"""
+    orderable = [f for f, ms in pdefs.BKG_FAMILIES.items() if len(ms) > 1]
+    out = {}
+    for it in items:
+        fam, _, n = it.partition("=")
+        if fam not in orderable or not n.isdigit():
+            raise ValueError(f"--order {it}: want FAMILY=N, FAMILY one of "
+                             f"{', '.join(orderable)}")
+        try:
+            pdefs.family_member(fam, int(n))
+        except ValueError as exc:
+            raise ValueError(f"--order {it}: {exc}")
+        out[fam] = int(n)
+    return out
 
 
 def main():
@@ -170,11 +339,29 @@ def main():
     ap.add_argument("--wsdir", default=None,
                     help="where the JSONs are, and the workspaces go "
                          "(default WS_<year>)")
-    ap.add_argument("--only", choices=("signal", "bkg"), default=None)
+    ap.add_argument("--only", choices=("signal", "bkg", "card"), default=None,
+                    help="one step: a model without the card, or the card "
+                         "from the models already written")
+    ap.add_argument("--members", choices=tuple(MEMBERS_SUFFIX),
+                    default="envelope",
+                    help="multipdf members: the envelope (default), every "
+                         "family's F-test pick (families: "
+                         "Bkg_<tag>_families_workspace.root, for "
+                         "biasStudy.py --mode single), or the core-PDF of "
+                         "corePdfFit.py (core: Bkg_<tag>_core_workspace.root)")
+    ap.add_argument("--order", nargs="+", default=[], metavar="FAMILY=N",
+                    help="with --members families: this order of the "
+                         "family instead of its F-test pick, e.g. "
+                         "fewzbern=3")
     args = ap.parse_args()
     args.wsdir = args.wsdir or config.default_wsdir(args.year)
+    try:
+        orders = parse_orders(args.order)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if orders and args.members != "families":
+        ap.error("--order needs --members families")
 
-    # before writing anything: the workspaces must be built with Combine's classes
     if not pdefs.load_combine(quiet=True):
         raise SystemExit("needs libHiggsAnalysisCombinedLimit: run inside "
                          "the Combine container")
@@ -182,17 +369,33 @@ def main():
     tag = f"{args.category}_{args.bin}_{args.year}"
     print(f"tag      : {tag}\nROOT     : {ROOT.gROOT.GetVersion()}")
 
-    if args.only != "bkg":
+    sfx = MEMBERS_SUFFIX[args.members]
+    sigfile = os.path.join(args.wsdir, f"Signal_{tag}_workspace.root")
+    wsfile = os.path.join(args.wsdir, f"Bkg_{tag}{sfx}_workspace.root")
+    if args.only in (None, "signal"):
         print("\n--- signal ---")
         build_signal(args.category, tag,
                      os.path.join(args.wsdir, f"Signal_{tag}_params.json"),
-                     os.path.join(args.wsdir, f"Signal_{tag}_workspace.root"))
-    if args.only != "signal":
+                     sigfile)
+    if args.only in (None, "bkg"):
         print("\n--- background ---")
-        build_bkg(args.category, tag,
-                  os.path.join(args.wsdir, f"Bkg_{tag}_params.json"),
-                  args.wsdir,
-                  os.path.join(args.wsdir, f"Bkg_{tag}_workspace.root"))
+        bkgjson = os.path.join(args.wsdir, f"Bkg_{tag}_core_params.json"
+                               if args.members == "core" else
+                               f"Bkg_{tag}_params.json")
+        if args.members == "core":
+            build_core_bkg(args.category, tag, bkgjson, args.wsdir, wsfile)
+        else:
+            build_bkg(args.category, tag, bkgjson, args.wsdir, wsfile,
+                      args.members, orders)
+    if args.only in (None, "card"):
+        print("\n--- datacard ---")
+        write_datacard(
+            args.category, tag, sigfile, wsfile,
+            os.path.join(os.path.relpath(args.wsdir),
+                         f"workspace_{tag}{sfx}_workspace.root"),
+            os.path.join(args.wsdir, f"datacard_{tag}{sfx}.txt"),
+            corePdf.index_name(args.category, args.year)
+            if args.members == "core" else f"pdfindex_{tag}")
 
 
 if __name__ == "__main__":

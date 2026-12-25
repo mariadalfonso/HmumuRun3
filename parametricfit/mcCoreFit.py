@@ -1,88 +1,45 @@
-"""
-mcCoreFit.py -- fit the frozen background cores to the Drell-Yan MC.
-
-For each BDT bin, the weighted Drell-Yan MC (BKG_DY_TAGS in
-fitlib/prepareFits.py: QCD DY, plus EWK Z in VBF) is fitted over the full
-window, unblinded since it holds no signal, with three smooth shapes
-(fitlib/mcCore.py):
-
-    mcexp   2Exp
-    mcpow   2Pow
-    mcdy    LO DY core x (1 + Cheb3)
-
-Their fitted values are written as numbers into the mcexp<n> / mcpow<n> /
-mcdy<n> background candidates, which bkgFit.py then fits on data with only
-the correction exp(a1*T1 + ... + an*Tn) floating. This is the flashgg ggH
-approach (Background/test/fitDYshapes.cpp); only the SHAPE of the MC is
-used, never its normalisation.
-
-Outputs, in WS_<year>/ unless --wsdir:
-
-    MCcore_<tag>.json   frozen core values, fit quality, MC provenance
-
-and a plot per bin in --plotdir. A core is frozen only if
-
-  * its fit converged (status 1, a forced-positive covariance, is kept:
-    only the central values are frozen), and
-  * it passes a goodness-of-fit test against the MC: chi2 with bins merged
-    to ~9 effective entries each (fitlib/gof.py), p > --gof-pmin (0.01,
-    as bkgFit.py on data). Too little MC to leave a degree of freedom
-    fails too, so a bin with sparse MC simply gets no MC cores.
-
-A core left out has no candidates in bkgFit.py.
-
-Usage (conda, ROOT >= 6.28), before bkgFit.py:
+"""Fit the frozen cores (mcexp, mcpow, mcdy; backgroundModel/mcCore.py) to the
+Drell-Yan MC, per BDT bin. In conda, before bkgFit.py.
 
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3
     python mcCoreFit.py -c ggHcat -b bdt0 bdt1 bdt2 -y Run3 --all-bkg-mc
 
-By default tt, tW and VV are left to the data-side correction.
---all-bkg-mc fits the total background MC instead (BKG_MC_TAGS), as
-flashgg does; it writes the same MCcore_<tag>.json, which records which.
+A core is frozen only if its fit converged and its chi2 p-value against the MC
+exceeds --gof-pmin. --all-bkg-mc fits the total background MC instead.
+
+Writes <wsdir>/MCcore_<tag>.json and a plot per bin in --plotdir.
 """
 
 import argparse
-import json
 import os
 import random
-from datetime import datetime, timezone
 
 import ROOT
 
-from fitlib import config, dyCore, mcCore, style
+from fitlib import config, style
+from fitlib.backgroundModel import dyCore, mcCore
 from fitlib.gof import (CHI2_MIN_BIN_SIGNIFICANCE, GOF_THRESHOLD,
-                        merge_chi2_bins)
-
-ROOT.gROOT.SetBatch(True)
-ROOT.RooMsgService.instance().setGlobalKillBelow(ROOT.RooFit.WARNING)
+                        chi2_test, pdf_histogram)
 
 CORE_RGB = {"mcexp": (42, 120, 214), "mcpow": (235, 104, 52),
             "mcdy": (27, 175, 122)}
-PLOT_BINS_PER_GEV = 1          # coarser than the fit, for a readable plot
-MC_FILL_RGB = (214, 214, 214)  # MC as a filled histogram, not data points
-MC_LINE_RGB = (140, 140, 140)  # its outline, so the step shape reads
-MC_BAND_STYLE = 3354           # hatched MC stat. uncertainty
-LO_RGB = (0, 0, 0)             # the bare LO DY core, before any fit
-LO_SUBSTEPS = 20               # midpoint rule per plot bin for the LO core
-RANDOM_SPREAD = 0.05           # retry start: start +- this x the range
+PLOT_BINS_PER_GEV = 1
+MC_FILL_RGB = (214, 214, 214)
+MC_LINE_RGB = (140, 140, 140)
+MC_BAND_STYLE = 3354  # hatched stat. uncertainty
+LO_RGB = (0, 0, 0)  # the bare LO DY core
+SUBSTEPS = 20  # midpoints per plot bin
+RANDOM_SPREAD = 0.05  # of the range, for retry starts
 
 
 def rank(fit):
-    """Better fit first: status 0, then status 1, then the lower NLL."""
+    """Sort key: status 0, then 1, then the lower NLL"""
     return (fit["status"] == 0, fit["status"] <= 1, -fit["nll"])
 
 
-def fit_core(x, data, model, tag, tries, rng):
-    """Fit one core to the MC; retry from random starts until status 0.
-
-    Status 1 (Minuit forced the covariance positive definite) is kept if no
-    try does better: the 2Exp and 2Pow components can be near-degenerate,
-    which spoils the errors but not the minimum, and only the central
-    values are frozen. Returns a dict with the values (and the live pdf,
-    for the plot).
-    """
-    pdf, pars = mcCore.make_fit_pdf(x, model, tag)
-    _, starts, ranges = mcCore.CORES[model]
+def fit_to_mc(pdf, pars, starts, ranges, data, tries, rng):
+    """Fit pdf to the MC, retrying from random starts until status 0; keeps
+    the best try. Returns its numbers and the live pdf."""
     opts = [ROOT.RooFit.Minimizer("Minuit2"), ROOT.RooFit.Save(True),
             ROOT.RooFit.SumW2Error(True), ROOT.RooFit.PrintLevel(-1),
             ROOT.RooFit.PrintEvalErrors(-1)]
@@ -106,59 +63,37 @@ def fit_core(x, data, model, tag, tries, rng):
             best = cand
         if cand["status"] == 0:
             break
-    for v in pars:                       # leave the best values in place
+    for v in pars:
         v.setVal(best["params"][v.GetTitle()]["value"])
     best.update(pdf=pdf, keep=pars)
     return best
 
 
 def gof_vs_mc(x, h, pdf, npar):
-    """Goodness of fit of a core to the MC it was fitted to.
-
-    Pearson chi2 with the MC's own sum-w^2 errors, after merging
-    neighbouring bins until each has content/sqrt(sum w^2) >= 3, i.e.
-    about 9 effective entries (fitlib/gof.py, as bkgFit.py on data). The
-    expectation is normalised to the MC total, so ndf = bins - 1 - npar.
-    A bin too sparse to leave any degree of freedom gets p = 0: a core
-    that cannot be tested is not frozen.
-    """
-    nset = ROOT.RooArgSet(x)
+    """chi2 against the MC, normalised to its total: ndf = bins - 1 - npar"""
     total = h.Integral(1, h.GetNbinsX())
-    h_pdf = h.Clone(f"hpdf_{pdf.GetName()}")
-    h_pdf.SetDirectory(0)
-    h_pdf.Reset()
-    for i in range(1, h.GetNbinsX() + 1):
-        x.setVal(h.GetBinCenter(i))
-        h_pdf.SetBinContent(i, total * pdf.getVal(nset) * h.GetBinWidth(i))
-    chi2, nbins = merge_chi2_bins(h, h_pdf, 0.0, 0.0,
-                                  CHI2_MIN_BIN_SIGNIFICANCE)
-    ndf = nbins - 1 - npar
-    p = ROOT.TMath.Prob(chi2, ndf) if ndf > 0 else 0.0
-    return {"chi2": chi2, "ndf": ndf,
-            "chi2_ndf": chi2 / ndf if ndf > 0 else -1.0,
-            "pvalue": p, "n_bins": nbins}
+    h_pdf = pdf_histogram(x, h, pdf, total, f"hpdf_{pdf.GetName()}")
+    return chi2_test(h, h_pdf, 0.0, 0.0, 1 + npar)
 
 
-def lo_core_hist(name, nbins, total):
-    """The bare LO DY core (fitlib/dyCore.py, the base of mcdy) as a
-    histogram in the plot binning, normalised to `total` in the window."""
+def shape_hist(func, name, nbins, total, col, line_style):
+    """func(m) integrated in the plot bins, normalised to `total`"""
     h = ROOT.TH1D(name, "", nbins, config.XLOW, config.XHIGH)
     h.SetDirectory(0)
     for i in range(1, nbins + 1):
         lo, w = h.GetBinLowEdge(i), h.GetBinWidth(i)
-        step = w / LO_SUBSTEPS
-        h.SetBinContent(i, step * sum(dyCore.core_value(lo + (j + 0.5) * step)
-                                      for j in range(LO_SUBSTEPS)))
+        step = w / SUBSTEPS
+        h.SetBinContent(i, step * sum(func(lo + (j + 0.5) * step)
+                                      for j in range(SUBSTEPS)))
     h.Scale(total / h.Integral())
-    h.SetLineColor(ROOT.TColor.GetColor(*LO_RGB))
+    h.SetLineColor(col)
     h.SetLineWidth(2)
-    h.SetLineStyle(2)
+    h.SetLineStyle(line_style)
     return h
 
 
 def mc_hists(h, nbins, label):
-    """The fitted MC histogram in the plot binning: filled, and its
-    sum-w^2 uncertainty as a hatched band."""
+    """The MC in the plot binning, filled, and its hatched uncertainty"""
     if h.GetNbinsX() % nbins:
         raise ValueError(f"{h.GetNbinsX()} fit bins do not rebin to {nbins}")
     filled = h.Rebin(h.GetNbinsX() // nbins, f"mc_fill_{label}")
@@ -175,102 +110,113 @@ def mc_hists(h, nbins, label):
     return filled, band
 
 
-def legend_label(model, f):
-    """'2Exp: chi2/ndf = 1.04, p = 0.27, pass' -- the GOF against the MC
-    and whether the core is frozen."""
-    name = mcCore.CORE_LABEL[model]
-    if f["status"] > 1:
+def gof_text(name, g, status=0):
+    if status > 1:
         return f"{name}: fit failed"
-    verdict = "pass" if f["gof_pass"] else "#bf{fail}"
-    if f["ndf"] <= 0:
-        return f"{name}: low MC stats, {verdict}"
-    p = "p < 0.001" if f["pvalue"] < 1e-3 else f"p = {f['pvalue']:.3f}"
-    return (f"{name}: #chi^{{2}}/ndf = {f['chi2_ndf']:.2f}, {p}, "
-            f"{verdict}")
+    if g["ndf"] <= 0:
+        return f"{name}: low MC stats"
+    p = "p < 0.001" if g["pvalue"] < 1e-3 else f"p = {g['pvalue']:.3f}"
+    return f"{name}: #chi^{{2}}/ndf = {g['chi2_ndf']:.2f}, {p}"
 
 
-def plot_cores(x, data, h, fits, label, what, year, outbase, pdf_too):
-    """MC (filled histogram, hatched stat. band), the bare LO DY core
-    (dashed) and the three fitted cores; pulls of the MC against each fit
-    below."""
+def legend_label(model, f):
+    text = gof_text(mcCore.CORE_LABEL[model], f, f["status"])
+    if f["status"] > 1:
+        return text
+    return f"{text}, {'pass' if f['gof_pass'] else '#bf{fail}'}"
+
+
+def h_lines(values):
+    """Dashed guide lines across the window; keep them alive."""
+    out = []
+    for v in values:
+        ln = ROOT.TLine(config.XLOW, v, config.XHIGH, v)
+        ln.SetLineStyle(2)
+        ln.SetLineColor(ROOT.kGray + 2)
+        ln.Draw()
+        out.append(ln)
+    return out
+
+
+def mc_frame(x, h, name, nrows):
+    """The upper frame with the MC: (frame, legend, MC histogram, keep)"""
     nplot = int((config.XHIGH - config.XLOW) * PLOT_BINS_PER_GEV)
-    c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{label}")
     fr = x.frame(ROOT.RooFit.Bins(nplot))
-    mc_fill, mc_band = mc_hists(h, nplot, label)
-    fr.addTH1(mc_fill, "hist")
-    fr.addTH1(mc_band, "E2")
-    lo_core = lo_core_hist(f"lo_core_{label}", nplot, data.sumEntries())
-    fr.addTH1(lo_core, "hist")
-    # the points stay in the frame, invisible, as the reference for the pulls
-    data.plotOn(fr, ROOT.RooFit.Name("mc"),
-                ROOT.RooFit.DataError(ROOT.RooAbsData.SumW2),
-                ROOT.RooFit.Binning(nplot), ROOT.RooFit.Invisible())
-    leg = ROOT.TLegend(1 - style.PAD_RIGHT_MARGIN - 0.52, 0.56,
-                       1 - style.PAD_RIGHT_MARGIN - 0.03, 0.88)
-    leg.SetFillStyle(0)
-    leg.SetTextFont(42)
-    leg.SetTextSize(0.027)
-    leg.AddEntry(mc_fill, "MC", "f")
-    leg.AddEntry(mc_band, "MC stat. unc.", "f")
-    leg.AddEntry(lo_core, "LO DY core (not fitted)", "l")
-    pulls = []
-    for model, f in fits.items():
-        col = ROOT.TColor.GetColor(*CORE_RGB[model])
-        f["pdf"].plotOn(fr, ROOT.RooFit.Name(model),
-                        ROOT.RooFit.LineColor(col),
-                        ROOT.RooFit.LineWidth(2))
-        leg.AddEntry(fr.findObject(model), legend_label(model, f), "l")
-        ph = fr.pullHist("mc", model)
-        ph.SetLineColor(col)
-        ph.SetMarkerColor(col)
-        ph.SetMarkerSize(0.6)
-        pulls.append(ph)
+    fill, band = mc_hists(h, nplot, name)
+    fr.addTH1(fill, "hist")
+    fr.addTH1(band, "E2")
+    leg = style.legend(1 - style.PAD_RIGHT_MARGIN - 0.52, 0.88 - 0.055 * nrows,
+                       1 - style.PAD_RIGHT_MARGIN - 0.03, 0.88, 0.027)
+    leg.AddEntry(fill, "MC", "f")
+    leg.AddEntry(band, "MC stat. unc.", "f")
+    return fr, leg, fill, band
 
-    pad1.cd()
+
+def draw_mc_frame(pad, fr, leg, lines, year):
+    pad.cd()
     fr.SetTitle(f";;Weighted events / {1 / PLOT_BINS_PER_GEV:g} GeV")
     style._style_ratio_axis(fr.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
     fr.GetYaxis().SetTitleOffset(1.45)
-    ROOT.TGaxis.SetMaxDigits(3)   # 10^n above 999: labels clear of the title
-    ROOT.TGaxis.SetExponentOffset(-0.10, 0.01, "y")   # left of "CMS", above the title
+    ROOT.TGaxis.SetMaxDigits(3)
+    ROOT.TGaxis.SetExponentOffset(-0.10, 0.01, "y")
     fr.GetXaxis().SetLabelSize(0)
     fr.GetXaxis().SetTitleSize(0)
     fr.SetMinimum(0.0)
     fr.SetMaximum(1.35 * fr.GetMaximum())
     fr.Draw()
     leg.Draw()
-    style.cms_label(pad1, year, full_year=True)
-    lat = ROOT.TLatex()
-    lat.SetNDC()
-    lat.SetTextFont(42)
-    lat.SetTextSize(style.ANN_TEXT_SIZE)
-    dy = style.LINE_SPACING * style.ANN_TEXT_SIZE
-    for i, line in enumerate(["H #rightarrow #mu#mu", label, what,
-                              "shape fit only"]):
-        lat.DrawLatex(style.PAD_LEFT_MARGIN + 0.05, 0.85 - i * dy, line)
+    style.cms_label(pad, year, full_year=True)
+    style.text_lines(["H #rightarrow #mu#mu"] + lines,
+                     style.PAD_LEFT_MARGIN + 0.05, 0.85)
+
+
+def lower_axes(obj, title, lo, hi):
+    obj.SetMinimum(lo)
+    obj.SetMaximum(hi)
+    obj.SetTitle(f";m_{{#mu#mu}} [GeV];{title}")
+    obj.GetYaxis().SetNdivisions(505)
+    style.style_axes(obj, style.RATIO_X_TITLE_OFFSET,
+                     style.RATIO_Y_TITLE_OFFSET)
+
+
+def plot_fits(x, data, h, name, curves, lines, year, outbase, pdf_too,
+              unfitted=()):
+    """The MC with fitted pdfs, pulls below.
+
+    curves: [(key, pdf, colour, line style, legend text)]; unfitted:
+    [(histogram, legend text)], drawn without pulls."""
+    c, outer, pad1, pad2 = style.make_canvas_pads(f"c_{name}")
+    fr, leg, *keep = mc_frame(x, h, name, 2 + len(unfitted) + len(curves))
+    for hist, text in unfitted:
+        fr.addTH1(hist, "hist")
+        leg.AddEntry(hist, text, "l")
+    # invisible, the reference of the pulls
+    data.plotOn(fr, ROOT.RooFit.Name("mc"),
+                ROOT.RooFit.DataError(ROOT.RooAbsData.SumW2),
+                ROOT.RooFit.Binning(keep[0].GetNbinsX()),
+                ROOT.RooFit.Invisible())
+    fr2 = x.frame()
+    for key, pdf, col, line_style, text in curves:
+        pdf.plotOn(fr, ROOT.RooFit.Name(key), ROOT.RooFit.LineColor(col),
+                   ROOT.RooFit.LineWidth(2), ROOT.RooFit.LineStyle(line_style))
+        leg.AddEntry(fr.findObject(key), text, "l")
+        ph = fr.pullHist("mc", key)
+        ph.SetLineColor(col)
+        ph.SetMarkerColor(col)
+        ph.SetMarkerSize(0.6)
+        fr2.addPlotable(ph, "P")
+    draw_mc_frame(pad1, fr, leg, lines + ["shape fit only"], year)
 
     pad2.cd()
-    fr2 = x.frame()
-    for ph in pulls:
-        fr2.addPlotable(ph, "P")
-    fr2.SetMinimum(-5)
-    fr2.SetMaximum(5)
-    fr2.SetTitle(";m_{#mu#mu} [GeV];Pull")
-    fr2.GetYaxis().SetNdivisions(505)
-    style._style_ratio_axis(fr2.GetXaxis(), style.RATIO_X_TITLE_OFFSET)
-    style._style_ratio_axis(fr2.GetYaxis(), style.RATIO_Y_TITLE_OFFSET)
+    lower_axes(fr2, "Pull", -5, 5)
     fr2.Draw()
-    zero = ROOT.TLine(config.XLOW, 0, config.XHIGH, 0)
-    zero.SetLineStyle(2)
-    zero.Draw()
-
-    os.makedirs(os.path.dirname(outbase), exist_ok=True)
-    c.SaveAs(outbase + ".png")
-    if pdf_too:
-        c.SaveAs(outbase + ".pdf")
+    keep += h_lines((0.0,))
+    style.save(c, outbase, pdf_too)
 
 
-def run_bin(args, binMVA, rng):
-    from fitlib.prepareFits import bkg_mc_tags, getHistoBkgMC
+def load_mc(args, binMVA):
+    """(tag, what, x, histogram, RooDataHist, {era: (factor, files)})"""
+    from fitlib.prepareFits import getHistoBkgMC
 
     tag = f"{args.category}_{binMVA}_{args.year}"
     nbins = int((config.XHIGH - config.XLOW) * config.BINS_PER_GEV)
@@ -281,19 +227,26 @@ def run_bin(args, binMVA, rng):
                             args.category, args.year, binMVA or "incl",
                             dy_only=args.dy_only)
     if h is None or h.Integral() <= 0:
-        raise SystemExit(f"{tag}: no background MC in the window")
+        raise SystemExit(f"{tag}: no {what} in the window")
     x = ROOT.RooRealVar(f"mh{args.category}", "m_{#mu#mu}",
                         config.XLOW, config.XHIGH)
-    data = ROOT.RooDataHist(f"mc_{tag}", what,
-                            ROOT.RooArgList(x), h)
+    data = ROOT.RooDataHist(f"mc_{tag}", what, ROOT.RooArgList(x), h)
     print(f"sum of weights {h.Integral():.1f}, "
           f"effective entries {h.GetEffectiveEntries():.0f}")
+    return tag, what, x, h, data, eras
 
+
+def run_bin(args, binMVA, rng):
+    from fitlib.prepareFits import bkg_mc_tags
+
+    tag, what, x, h, data, eras = load_mc(args, binMVA)
     fits, cores = {}, {}
     print(f"{'core':<7}{'npar':>5}{'NLL':>14}{'bins':>6}{'chi2/ndf':>10}"
           f"{'p(chi2)':>9}{'status':>8}{'try':>5}")
     for model in mcCore.CORES:
-        f = fit_core(x, data, model, tag, args.tries, rng)
+        pdf, pars = mcCore.make_fit_pdf(x, model, tag)
+        _, starts, ranges = mcCore.CORES[model]
+        f = fit_to_mc(pdf, pars, starts, ranges, data, args.tries, rng)
         f.update(gof_vs_mc(x, h, f["pdf"], len(f["params"])))
         converged = f["status"] <= 1
         f["gof_pass"] = f["pvalue"] > args.gof_pmin or args.gof_pmin <= 0
@@ -312,26 +265,30 @@ def run_bin(args, binMVA, rng):
         if ok:
             cores[model] = {p: v["value"] for p, v in f["params"].items()}
 
-    plot_cores(x, data, h, fits, f"{args.category} {binMVA or 'incl'}",
-               what, args.year,
-               os.path.join(args.plotdir, f"MCcore_{tag}"), args.pdf)
+    label = f"{args.category} {binMVA or 'incl'}"
+    lo_core = shape_hist(
+        dyCore.core_value, f"lo_core_{label}",
+        int((config.XHIGH - config.XLOW) * PLOT_BINS_PER_GEV),
+        data.sumEntries(), ROOT.TColor.GetColor(*LO_RGB), 2)
+    plot_fits(x, data, h, label,
+              [(m, f["pdf"], ROOT.TColor.GetColor(*CORE_RGB[m]), 1,
+                legend_label(m, f)) for m, f in fits.items()],
+              [label, what], args.year,
+              os.path.join(args.plotdir, f"MCcore_{tag}"), args.pdf,
+              [(lo_core, "LO DY core (not fitted)")])
 
     rec = {
-        "provenance": {
-            "written_utc": datetime.now(timezone.utc)
-                           .isoformat(timespec="seconds"),
-            "git_commit": config.git_commit(),
-            "category": args.category, "bin": binMVA, "year": args.year,
-            "tag": tag, "window": [config.XLOW, config.XHIGH],
-            "n_bins": nbins,
-            "gof_pmin": args.gof_pmin,
-            "gof_min_bin_significance": CHI2_MIN_BIN_SIGNIFICANCE,
-            "dy_only": args.dy_only,
-            "mc_tags": {era: bkg_mc_tags(args.category, era, args.dy_only)
-                        for era in eras},
-            "era_factors": {era: fac for era, (fac, _) in eras.items()},
-            "n_files": {era: n for era, (_, n) in eras.items()},
-        },
+        "provenance": config.provenance(
+            args.category, binMVA, args.year,
+            tag=tag, window=[config.XLOW, config.XHIGH],
+            n_bins=h.GetNbinsX(),
+            gof_pmin=args.gof_pmin,
+            gof_min_bin_significance=CHI2_MIN_BIN_SIGNIFICANCE,
+            dy_only=args.dy_only,
+            mc_tags={era: bkg_mc_tags(args.category, era, args.dy_only)
+                     for era in eras},
+            era_factors={era: fac for era, (fac, _) in eras.items()},
+            n_files={era: n for era, (_, n) in eras.items()}),
         "mc": {"sum_weights": h.Integral(),
                "effective_entries": h.GetEffectiveEntries()},
         "cores": cores,
@@ -340,8 +297,7 @@ def run_bin(args, binMVA, rng):
     }
     os.makedirs(args.wsdir, exist_ok=True)
     jf = os.path.join(args.wsdir, f"MCcore_{tag}.json")
-    with open(jf, "w") as fh:
-        json.dump(rec, fh, indent=2, sort_keys=True)
+    config.write_json(jf, rec)
     print(f"wrote {jf}  (cores: {', '.join(cores) or 'none'})")
 
 
