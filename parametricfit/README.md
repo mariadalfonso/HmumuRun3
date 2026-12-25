@@ -22,13 +22,34 @@ Run everything from `parametricfit/`.
 
 | where | what |
 |---|---|
-| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `buildWorkspace.py`, `biasStudy.py` |
-| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `mcCore`, `gof` (the χ² goodness of fit), `prepareFits`, and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
+| top level | the chain: `sigFit.py`, `mcCoreFit.py`, `bkgFit.py`, `buildWorkspace.py`, `biasStudy.py`; `optimizeBins.py` chooses the BDT bins |
+| `fitlib/` | shared code: `config` (fit window, modes, lumi), `style` (CMS plot style), `signal` (the signal fit), `pdfDefinitions`, `dyCore`, `mcCore`, `gof` (the χ² goodness of fit), `prepareFits`, `bdtBins` (the BDT cuts, `SELMVA`; `bdt_bins.json` from `optimizeBins.py --apply`), and the steps `buildWorkspace.py` runs (`makeWorkspaces`, `bwsHrare`) |
 | `studies/` | side studies of the signal shape, run as modules: `python -m studies.fitEtaBins 2024` |
 
 ## Workflow
 
 Example: ggHcat, BDT bins, full Run 3. For one bin use e.g. `-b incl`.
+
+**0. BDT bins** (conda, optional): the boundaries on `discrMVA` that
+maximise the expected significance, as the Run 2 note chose its ggH
+categories (AN-2019/124, Sec. 6.2).
+```bash
+python optimizeBins.py -c ggHcat -y Run3            # look
+python optimizeBins.py -c ggHcat -y Run3 --apply    # use the recommended split
+```
+It prints the best boundaries for each number of bins (s, b, Z per bin,
+in score and in signal efficiency) and the current cuts for comparison.
+`--apply` writes the recommended split (`--nbins` for another) to
+`fitlib/bdt_bins.json`, with how it was chosen and the cuts it replaces.
+`fitlib/bdtBins.py` reads that file in place of its default `SELMVA` entry
+for the category, so every fit uses it. Commit the file, then rerun
+everything downstream with the new bins (`-b bdt0 ... bdt<n>`) in a new
+`--wsdir`.
+
+The fits record their cut (`provenance.selection`). `bkgFit.py` (for
+`MCcore_*.json`) and `buildWorkspace.py` stop on an input
+made with another cut than the one in force. Files from before this change
+have no record and give a warning only.
 
 **1. Fits** (conda)
 ```bash
@@ -111,6 +132,34 @@ reads and writes there unless `--wsdir` says otherwise.
   - The member with the lowest NLL + 0.5 × npar, as Combine compares them,
     is the default (`pdfindex` 0): the Asimov and the yield come from it.
   - The yield is extrapolated over 110–150 GeV.
+- **`optimizeBins.py`**: the Run 2 note's category optimisation, adapted
+  from `analysis/MACRO/optimize_categories.py`.
+  - Z of a bin: the Asimov significance of the binned shape fit over
+    110–150 GeV (0.25 GeV bins), the signal from MC (all modes) and the
+    background a smooth fit (exp of a polynomial) to the background MC
+    (`--bkg mc`, default, as the note; `mcCoreFit.py`'s samples) or to the
+    data sidebands only (`--bkg data`, 120–130 GeV never read). The total
+    is √ΣZ².
+  - The grid is 1% steps of signal efficiency (`--grid quantile`, as the
+    note) or `--step` in score. The search is exact for each number of
+    bins; the recommended number is the last before one that gains under
+    `--min-gain` (1%, the note's rule).
+  - Every bin needs `--min-bkg` background events over 110–150 GeV
+    (default 1000; and `--min-mc-raw` unweighted MC events). The purest bin
+    tends to end on that limit, so compare a few values.
+  - `--signal-parity odd` uses the odd signal events only, as the note;
+    the default is all, since `sigFit.py` does not use the even ones only.
+  - `--bkg-samples dy`: the Drell-Yan MC only, the default in `ggHcat`
+    (`all` elsewhere; `--bkg-samples all` for every sample). Every snapshot is checked
+    for `discrMVA` first; stale ones are listed and the run stops.
+  - Plots in `<plotdir>/<cat>/` (default `~/public_html/HmumuFits/bin_scan`)
+    for the recommended split (`--plot-nbins` for another): the score
+    distributions with the boundaries and the current `SELMVA` ones
+    (`_score[_log]`), Z against the number of bins (`_gain`), and each bin's
+    background histogram with the fit the significance uses, χ²/ndf and the
+    signal (`_fits_<k>bins`).
+  - A guide, not the result: no background-shape uncertainty, no
+    systematics. Check the candidates with the full chain.
 - **`fitlib/makeWorkspaces.py`**: rebuilds both models from the JSONs with Combine's
   classes. Nothing is refitted.
 - **`fitlib/bwsHrare.py`**: a copy of `analysis/FITS/bwsHrare.py`.
