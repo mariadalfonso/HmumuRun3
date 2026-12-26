@@ -38,6 +38,7 @@ category="VBFcat"
 #category="TTLcat"
 #category="VLcat"
 #
+#category="VHRcat"
 #category="VHcat"
 #category="TTHcat"
 #category="Zinvcat"
@@ -49,6 +50,7 @@ for year in years:
 doMultiClass=False
 if category=="Zinvcat": doMultiClass=False
 if category=="VHcat": doMultiClass=False
+if category=="VHRcat": doMultiClass=False
 
 if category in ["Zinvcat","TTLcat"]:
     params = paramsClass2.copy()
@@ -59,6 +61,7 @@ signal_map = {
     "VBFcat": ["10"],
     "ggHcat": ["11","10"],
     "VHcat": ["12","13","14"],
+    "VHRcat": ["12","13","14"],
     "VLcat": ["12","13","14"],
     "Zinvcat": ["14"],
     "TTHcat": ["15"],
@@ -128,6 +131,7 @@ bkg_map = {
     "VBFcat": ["100","103","104","109"] + ["101","99","98"],# DY QCD + EWK
     "ggHcat": ["100","103","104","109"], # DY (incl and mass binned)
     "VHcat": ["109"] + ["114","115","116","117","122","123","124","125"] + tt2l + vv,
+    "VHRcat": ["109"] + tt2l + vv,
     "VLcat": vv, # diboson
     "Zinvcat": tt2l, # top 2l
     "TTHcat": tt2l + ["109"], # ttbar2l both powheg nominal and altern ; DY as well
@@ -148,8 +152,9 @@ if doMultiClass: extraFolder = "multiclass/"
 dir_map = {
     "VBFcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA_NOV/VBF/{extraFolder}",
     "ggHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA_NOV/ggH/{extraFolder}",
-    "VHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VH/{extraFolder}",
     "VLcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VL/{extraFolder}",
+    "VHRcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VHR/{extraFolder}",
+    "VHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/VH/{extraFolder}",
     "Zinvcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/Zinv/{extraFolder}",
     "TTHcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA_NOV/TTH/{extraFolder}",
     "TTLcat": f"/home/submit/mariadlf/public_html/HMUMU_MVA/TTL/{extraFolder}"
@@ -158,10 +163,14 @@ dir_map = {
 variables_map = {
     "VBFcat": ["HiggsCandCorrPt", "RPt", "dEtaJJ", "ZepVar", "minDetaDiMuVBF", "dPhiJJ", "Muon1_norm_pt", "Muon2_norm_pt","jetVBF2_Pt","jetVBF1_Pt","jetVBF1_Eta", "jetVBF2_Eta","CenEta","CenPt","ptAsyJet","log_Mjj","minDphiDiMuVBF"],
     "ggHcat": ["HiggsCandCorrPt", "Muon1_norm_pt", "Muon2_norm_pt", "nGoodJetsAll","Jet1_Pt","Jet1_Eta","deltaRJet1H","ptAsyMu","log_MET"],
-    "Zinvcat": ["HiggsCandCorrPt", "Muon1_norm_pt","Muon2_norm_pt","PuppiMET_pt","dPhiMETH","RPt"], #, "DeepMETResolutionTune_pt"],
+    ##
     "VLcat": ["HiggsCandCorrPt", "category","Muon1_norm_pt","Muon2_norm_pt","Lepton_Pt","Lepton2_Pt","RPt","PuppiMET_pt","dPhiVH","dEtaVH","VMass"],#    ,"dPhiWH","dEtaWH","dPhiZH","dEtaZH","ZMassPull","WMassPull"
     "TTLcat": ["HiggsCandCorrPt", "category","Muon1_norm_pt","Muon2_norm_pt"]+["Lepton_Pt","Lepton2_Pt","PuppiMET_pt","dEtaLepH","mt","dPhiMETH","MetBisectorProj"] + ["HT","dEta_j1j2","mbb","Centrality"] + ["Jet1_Pt","Lepton_Eta","Lepton2_Eta"],
-    "VHcat": ["HiggsCandCorrPt", "goodWjj_discr", "goodWjj_mass", "dEtaWjjH","dPhiWjjH","Muon1_norm_pt","Muon2_norm_pt","RPt"],
+    ##
+    "Zinvcat": ["HiggsCandCorrPt","PuppiMET_pt","dPhiMETH","RPt"], #, "DeepMETResolutionTune_pt"],
+    "VHcat": ["HiggsCandCorrPt", "goodWjj_discr", "goodWjj_mass", "dEtaWjjH","dPhiWjjH","RPt","goodWjj_eta","PuppiMET_pt"],
+    "VHRcat": ["HiggsCandCorrPt", "goodWjj_discr", "dEtaWjjH","dPhiWjjH","RPt","nGoodJetsAll"]
+             + ["resolvedWjj_chi2","resolvedWjj_dEta","resolvedWjj_pt0","resolvedWjj_pt1","goodWjj_pt"],
     "TTHcat": ["HiggsCandCorrPt", "HT", "nGoodJetsAll", "category", "Centrality", "Sphericity"]
              + ["PuppiMET_pt", "MetBisectorProj"]
              + ["goodTopjj_discr", "goodTopjj_mass", "TopPairChi2"]
@@ -173,9 +182,12 @@ variables_map = {
 variables_resolution = {
     "VBFcat": ["HiggsCandCorrRapidity", "cosThetaCS", "phiStarCS"],
     "ggHcat": ["HiggsCandCorrRapidity", "cosThetaCS", "phiStarCS", "Muon1_eta","Muon2_eta","PuppiMET_pt"],
-    "VHcat": ["HiggsCandCorrRapidity","cosThetaCS", "phiStarCS", "PuppiMET_pt"],
-    "VLcat": ["HiggsCandCorrRapidity","cosThetaCS","phiStarCS"],
-    "Zinvcat": [ "HiggsCandCorrRapidity","cosThetaCS","phiStarCS"],
+    #
+    "VHcat": ["Muon1_eta","Muon2_eta","cosThetaCS", "phiStarCS", "PuppiMET_pt"],
+    "VHRcat": ["Muon1_eta","Muon2_eta","cosThetaCS", "phiStarCS"],
+    "VLcat": ["Muon1_eta","Muon2_eta","cosThetaCS","phiStarCS"],
+    "Zinvcat": ["Muon1_eta","Muon2_eta","cosThetaCS","phiStarCS"],
+    #
     "TTLcat": ["HiggsCandCorrRapidity","phiStarCS"],
     "TTHcat": ["HiggsCandCorrRapidity","cosThetaCS","phiStarCS","Jet1_Pt","Muon1_eta","Muon2_eta"],
 }
@@ -201,6 +213,8 @@ def load_process_class(class_id, variables, drawPlot=False):
     df = ROOT.RDataFrame(mytree)
     df = df.Filter("(HiggsCandCorrMass>(110) and HiggsCandCorrMass<(150))","HiggsMass within reasonable range 125+-20") # Run2 selection
 #    df = df.Define("HiggsCandCorrPt_norm", "HiggsCandCorrMass>0 ? HiggsCandCorrPt/HiggsCandCorrMass: 0.f")
+    if category == "VHRcat":
+        df = df.Filter("hasResolvedW","VHRcat: require resolved W")
     if category == "TTLcat":
         df = df.Define("Muon1_norm_pt", "HiggsCandCorrPt>0 ? Muon1_pt/HiggsCandCorrPt: 0.f")
         df = df.Define("Muon2_norm_pt", "HiggsCandCorrPt>0 ? Muon2_pt/HiggsCandCorrPt: 0.f")
@@ -312,7 +326,7 @@ def plot_confusion_matrix(y_true, y_pred, test_weights):
     labels = labels_map[category]
 
     # weighted yields (if desired)
-    cm = confusion_matrix(y_true, y_pred)
+    cm = confusion_matrix(y_true, y_pred, labels=list(range(len(labels))))
 
     # normalize rows
     cm_frac = cm.astype(float) / cm.sum(axis=1)[:, np.newaxis]

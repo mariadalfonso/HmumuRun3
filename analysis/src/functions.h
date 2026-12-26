@@ -1437,6 +1437,90 @@ float topPairChi2(const Vec_f& pt,
 
 }
 
+// Combined W+top reconstruction: simultaneous chi2 = (m_jj-mW)^2/sigW^2 + (m_jjb-mt)^2/sigT^2
+// Returns {wIdx0, wIdx1, bIdx, combinedChi2*100, wChi2*100, topMass*100}
+stdVec_i getResolvedTopCombined(const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& masses,
+                                 const Vec_b& goodMask, const Vec_f& btagScores, float btagWP) {
+
+    stdVec_i result = {-1, -1, -1, -1, -1, -1};
+
+    const float mW = 80.4f, sigW = 10.0f;
+    const float mTop = 172.5f, sigTop = 20.0f;
+
+    std::vector<int> goodIdx;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        if (goodMask[i]) goodIdx.push_back(i);
+    }
+    if ((int)goodIdx.size() < 3) return result;
+
+    float bestChi2 = 1e9f;
+
+    for (int ii = 0; ii < (int)goodIdx.size(); ii++) {
+        for (int jj = ii + 1; jj < (int)goodIdx.size(); jj++) {
+            int i = goodIdx[ii];
+            int j = goodIdx[jj];
+
+            PtEtaPhiMVector pi(pts[i], etas[i], phis[i], masses[i]);
+            PtEtaPhiMVector pj(pts[j], etas[j], phis[j], masses[j]);
+            float mjj = (pi + pj).M();
+            float wChi2 = pow((mjj - mW) / sigW, 2);
+
+            for (int kk = 0; kk < (int)goodIdx.size(); kk++) {
+                if (kk == ii || kk == jj) continue;
+                int k = goodIdx[kk];
+                if (btagScores[k] < btagWP) continue;
+
+                PtEtaPhiMVector pk(pts[k], etas[k], phis[k], masses[k]);
+                float mTop_cand = (pi + pj + pk).M();
+                float topChi2 = pow((mTop_cand - mTop) / sigTop, 2);
+                float combinedChi2 = wChi2 + topChi2;
+
+                if (combinedChi2 < bestChi2) {
+                    bestChi2 = combinedChi2;
+                    result[0] = i;
+                    result[1] = j;
+                    result[2] = k;
+                    result[3] = (int)(combinedChi2 * 100);
+                    result[4] = (int)(wChi2 * 100);
+                    result[5] = (int)(mTop_cand * 100);
+                }
+            }
+        }
+    }
+    return result;
+}
+
+// Semi-resolved top: FatJet W + best b-tagged AK4 jet (dR > 0.8 from FatJet)
+// Returns {bIdx, topMass*100, topChi2*100}
+stdVec_i getSemiResolvedTop(float fatW_pt, float fatW_eta, float fatW_phi, float fatW_mass,
+                             const Vec_f& pts, const Vec_f& etas, const Vec_f& phis, const Vec_f& masses,
+                             const Vec_b& goodMask, const Vec_f& btagScores, float btagWP) {
+
+    stdVec_i result = {-1, -1, -1};
+    const float mTop = 172.5f, sigTop = 20.0f;
+    const float dRmin = 0.8f;
+
+    PtEtaPhiMVector pW(fatW_pt, fatW_eta, fatW_phi, fatW_mass);
+
+    float bestChi2 = 1e9f;
+    for (int i = 0; i < (int)pts.size(); i++) {
+        if (!goodMask[i]) continue;
+        if (btagScores[i] < btagWP) continue;
+        float dR = ROOT::VecOps::DeltaR(fatW_eta, etas[i], fatW_phi, phis[i]);
+        if (dR < dRmin) continue;
+        PtEtaPhiMVector pb(pts[i], etas[i], phis[i], masses[i]);
+        float mTop_cand = (pW + pb).M();
+        float topChi2 = pow((mTop_cand - mTop) / sigTop, 2);
+        if (topChi2 < bestChi2) {
+            bestChi2 = topChi2;
+            result[0] = i;
+            result[1] = (int)(mTop_cand * 100);
+            result[2] = (int)(topChi2 * 100);
+        }
+    }
+    return result;
+}
+
 float transverseSphericity(const Vec_f& pt, const Vec_f& phi) {
     float sum_pt2 = ROOT::VecOps::Sum(pt * pt);
     if (sum_pt2 <= 0) return -1.f;
