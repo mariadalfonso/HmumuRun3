@@ -1,7 +1,7 @@
 import ROOT
 import os
 
-def safe_add_tree(chain, filepath, treename="events"):
+def safe_add_tree(chain, filepath, treename="events", required_branches=None):
     """Add file to TChain only if it exists and contains the desired TTree."""
     if not os.path.exists(filepath):
         print(f"⚠️  File not found: {filepath}")
@@ -17,6 +17,14 @@ def safe_add_tree(chain, filepath, treename="events"):
         print(f"⚠️  File has no TTree '{treename}': {filepath}")
         f.Close()
         return False
+
+    if required_branches:
+        branches = {b.GetName() for b in tree.GetListOfBranches()}
+        missing = [b for b in required_branches if b not in branches]
+        if missing:
+            print(f"⚠️  Skipping {os.path.basename(filepath)}: missing branches {missing}")
+            f.Close()
+            return False
 
     # All good
     f.Close()
@@ -96,7 +104,7 @@ def loadTree(mytree, directory_, category, year ):
     #### TOP
     ####
 
-    if category in ["Zinvcat","TTHcat","TTLcat","VHcat"]:
+    if category in ["Zinvcat","TTHcat","TTLcat","VHcat","VHRcat"]:
         for tag in tt2l:  # TT2L
             safe_add_tree(mytree, f"{directory}snapshot_mc_{tag}{year}_{category}.root")
 
@@ -108,7 +116,7 @@ def loadTree(mytree, directory_, category, year ):
     #### diboson
     ####
 
-    if category in ["VLcat"]:
+    if category in ["VLcat", "VHcat", "VHRcat"]:
         # Add VV
         for tag in vv:
             safe_add_tree(mytree, f"{directory}snapshot_mc_{tag}{year}_{category}.root")

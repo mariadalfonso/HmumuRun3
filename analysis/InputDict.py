@@ -3,7 +3,6 @@ import glob
 from subprocess import check_output
 import sys
 
-
 def myMCdatasets(year,mode): 
 
     mc = []
@@ -19,13 +18,16 @@ def myMCdatasets(year,mode):
     else:
         if year=="2024": mc.extend([103,104])   #DY
         else: mc.extend([100])    #DY madgpragh
+
     mc.extend([101])    #DY EWK
 
     if mode == "isVBF": mc.extend([99,98])    #DY EWK
 
     mc.extend([140])    #TT2l (was 102)
+
     mc.extend([201,202,203,204,205,206]) #VV powheg
     mc.extend([213,214,215,216])     #VVV
+
     mc.extend([221,222,223,224,226,227,228,229,230,231,232,233,234,235,236,237])    #ttV
 
     if year=="2024": mc.extend([225]) #ttZqq (for 22-23 use the TT lep binned)
@@ -34,12 +36,13 @@ def myMCdatasets(year,mode):
     else: mc.extend([246,247,248])
     mc.extend([107,105,106]) # tt1l, tW
 
-    if mode == "isGGH":
-        if year=="2024": mc.extend([130,132,134])  # Wjets and DY10-50
-        else: mc.extend([129,133])
+#    if mode == "isGGH":
+#        if year=="2024": mc.extend([130,132,134])  # Wjets and DY10-50
+#        else: mc.extend([129,133])
 
+    '''
     # below for training
-    if mode == "isTThad" or mode == "isTTlep" or mode == "isZinv" or mode == "isVhad": mc.extend([141,142]) # extra TTbar (2024 not there yet)
+    if mode == "isTThad" or mode == "isTTlep" or mode == "isZinv" or mode == "isVhad" or mode == "isVhadR": mc.extend([141,142]) # extra TTbar
     if year in ["2024"]:
         if mode == "isVlep": mc.extend([207,208,209,210,211,212]) #VV amcNLO
     else:
@@ -50,15 +53,16 @@ def myMCdatasets(year,mode):
 #    if year in ["12022", "22022", "12023", "22023"]:
 #        if mode == "isVhad": mc.extend([111,112,113])  # extra DY jet binned for ML training
 
-    if mode == "isTTlep" or mode == "isVlep" or mode == "isZinv" or mode == "isTThad" or mode == "isVhad":
-        if year in ["12022", "22022", "12023", "22023"]: mc.extend([242,243,244,245])  # extra TTW syst var
+    if mode == "isTTlep" or mode == "isVlep" or mode == "isZinv" or mode == "isTThad" or mode == "isVhad" or mode == "isVhadR":
+        if year in ["12022", "22022", "12023", "22023"]: mc.extend([242,243,244,245])  # extra TTW syst var  # TO CHECK THE 2024
         mc.extend([143,144,145,146,147,148,149])  # extra TT2l syst var
 
-    if mode == "isVBF" or mode == "isGGH" or mode == "isVhad" or mode == "isTThad": mc.extend([109]) # extra DY jet mass binned
+    if mode == "isVBF" or mode == "isGGH" or mode == "isVhad" or mode == "isTThad" or mode == "isVhadR": mc.extend([109]) # extra DY jet mass binned
 #    if mode == "isVBF" or mode == "isGGH": mc.extend([108,110]) # extra DY jet mass binned (no point those will break MVA)
 
     if mode == "isGGH" or mode == "isTThad" or mode == "isVBF":
         mc.extend([126,127,128]) # MINNLO
+    '''
 
     return mc
 
@@ -212,6 +216,10 @@ def BuildDict(year):
         dirName="/ceph/submit/data/group/cms/store/Hmumu/v15/"
         dirNameScratch="/scratch/submit/cms/mariadlf/Hmumu/v15/"
 
+    # for 2026-2025 read the 2024 MC
+#    if str(year) == '2025' or str(year) == '2026':
+#        year = '2024'
+
     campaign_map = {
         "12022": "130X_mcRun3_2022_realistic_v*/*",
         "22022": "130X_mcRun3_2022_realistic_postEE_v*/*",
@@ -242,6 +250,7 @@ def BuildDict(year):
 
     thisdict = {
         10: (findDIR(pathScratch("/VBF*Hto2Mu_*M-125_TuneCP5*_13p6TeV_powheg-pythia8")),xsecRun3['VBFH']*BRHmm),
+#        11: (findDIR(pathScratch("/GluGlu*Hto2Mu_*M-125_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['ggH']*BRHmm),   # reweighting for NNLO PS should be done
         11: (findDIR(pathScratch("/GluGlu*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['ggH']*BRHmm),   # reweighting for NNLO PS should be done
         12: (findDIR(pathScratch("/WminusH*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg*-pythia8")),xsecRun3['Wm']*BRHmm),
         13: (findDIR(pathScratch("/WplusH*Hto2Mu_*M-125_TuneCP5_13p6TeV_powheg*-pythia8")),xsecRun3['Wp']*BRHmm),
@@ -280,14 +289,14 @@ def BuildDict(year):
         111: (findDIR(path("/DYto2L-2Jets_MLL-50_0J_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),5378*1000), # LO from xsecDB
         112: (findDIR(path("/DYto2L-2Jets_MLL-50_1J_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),1017*1000), # LO from xsecDB
         113: (findDIR(path("/DYto2L-2Jets_MLL-50_2J_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),385.5*1000), # LO from xsecDB
-        119: (findDIR(path("/DYto2Mu-2Jets_Bin-0J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),5378*1000*1./3), # LO from xsecDB
-        120: (findDIR(path("/DYto2Mu-2Jets_Bin-1J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),1017.5*1000*1./3), # LO from xsecDB
-        121: (findDIR(path("/DYto2Mu-2Jets_Bin-2J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),385*1000*1./3), # LO from xsecDB # on the xsecDB there is no
+        119: (findDIR(path("/DYto2Mu-2Jets_Bin-0J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),5378*1000*1./3), # LO from xsecDB  # MORE STAT 2024
+        120: (findDIR(path("/DYto2Mu-2Jets_Bin-1J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),1017.5*1000*1./3), # LO from xsecDB  # MORE STAT 2024
+        121: (findDIR(path("/DYto2Mu-2Jets_Bin-2J-MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),385*1000*1./3), # LO from xsecDB # on the xsecDB there is no # MORE STAT 2024
         114: (findDIR(path("/DYto2L-2Jets_MLL-50_PTLL-100_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),110.9*1000*(0.90)), # NLO # empirically scaled
         115: (findDIR(path("/DYto2L-2Jets_MLL-50_PTLL-200_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),11.36*1000*(0.08)), # NLO # empirically scaled
         116: (findDIR(path("/DYto2L-2Jets_MLL-50_PTLL-400_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),0.6278*1000*(0.08)), # NLO # empirically scaled
         117: (findDIR(path("/DYto2L-2Jets_MLL-50_PTLL-600_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),0.08555*100*(0.08)), # NLO # empirically scaled
-        122: (findDIR(path("/DYto2L-2Jets_Bin-MLL-50-PTLL-100_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),106.6*1000*0.95), # NLO
+        122: (findDIR(path("/DYto2L-2Jets_Bin-MLL-50-PTLL-100_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),106.6*1000*0.95), # NLO  # MORE STAT 2024
         123: (findDIR(path("/DYto2L-2Jets_Bin-MLL-50-PTLL-200_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),10.83*1000*0.10), # NLO
         124: (findDIR(path("/DYto2L-2Jets_Bin-MLL-50-PTLL-400_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),0.5943*1000*0.10), # NLO
         125: (findDIR(path("/DYto2L-2Jets_Bin-MLL-50-PTLL-600_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),0.08108*1000*(0.10)), # NLO
@@ -316,7 +325,7 @@ def BuildDict(year):
         147: (findDIR(path("/TTto2L2Nu_*ERD*On*_13p6TeV_powheg-pythia8")),xsecRun3['TT2l2n']),
         148: (findDIR(path("/TTto2L2Nu_*Hdamp-158_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TT2l2n']),
         149: (findDIR(path("/TTto2L2Nu_*Hdamp-418_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TT2l2n']),
-        107: (findDIR(path("/TTtoLNu2Q_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TTln']),  # this also has the same syst as the
+        107: (findDIR(path("/TTtoLNu2Q_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TTln']),  # this also has the same syst as the  # MORE STAT 2024
         105: (findDIR(path("/TWminusto2L2Nu_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TW2l2n']),
         106: (findDIR(path("/TbarWplusto2L2Nu_TuneCP5_13p6TeV_powheg-pythia8")),xsecRun3['TW2l2n']),
         #TbarBQ t-channel 4FS TuneCP5 13p6TeV powheg-madspin-pythia8\
@@ -335,7 +344,7 @@ def BuildDict(year):
         208: (findDIR(path("/ZZto2L2Q-1Jets_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['ZZto2L2Q-1Jets']),
         209: (findDIR(path("/VVto2L2Nu-1Jets-4FS_*MLL-50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['VVto2L2Nu_MLL-50-1Jets']),
         210: (findDIR(path("/VVto2L2Nu-1Jets-4FS_*MLL-4to50_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['VVto2L2Nu_MLL-4to50-1Jets']),
-        211: (findDIR(path("/WZto3LNu-1Jets-4FS_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['WZto3LNu-1Jets']),
+        211: (findDIR(path("/WZto3LNu-1Jets-4FS_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['WZto3LNu-1Jets']),  # MORE STAT 2024
         212: (findDIR(path("/ZZto4L-1Jets_TuneCP5_13p6TeV_amcatnloFXFX-pythia8")),xsecRun3['ZZto4L-1Jets']),
         ## VVV
         213: (findDIR(path("/WZZ*_TuneCP5_13p6TeV_amcatnlo-pythia8")),xsecRun3['WZZ']),

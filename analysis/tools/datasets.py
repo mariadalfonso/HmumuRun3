@@ -45,6 +45,7 @@ MODE_MAP = {
     "isZinv":  "Zinvcat",
     "isVlep":  "VLcat",
     "isVhad":  "VHcat",
+    "isVhadR":  "VHRcat",
     "isTTlep": "TTLcat",
     "isTThad": "TTHcat",
 }
