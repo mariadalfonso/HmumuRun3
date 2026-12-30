@@ -395,13 +395,14 @@ def plot_envelope(x, data, fits, envelope, best, label, outbase, year,
         latex.DrawLatex(style.PAD_LEFT_MARGIN + 0.05, 0.85 - i * dy, ln)
     keep.append(latex)
 
-    # from the text block to the frame's edge
-    leg = style.legend(style.PAD_LEFT_MARGIN + 0.31,
+    # right of the blinded window; corePdfFit.py's labels are longer
+    x1 = style.PAD_LEFT_MARGIN + (0.41 if labels else 0.51)
+    x2 = 1 - style.PAD_RIGHT_MARGIN - 0.01
+    leg = style.legend(x1,
                        1 - style.PAD_TOP_MARGIN - 0.04
                        - 0.048 * (len(envelope) + 1),
-                       1 - style.PAD_RIGHT_MARGIN - 0.01,
-                       1 - style.PAD_TOP_MARGIN - 0.04, 0.026)
-    leg.SetMargin(0.12)
+                       x2, 1 - style.PAD_TOP_MARGIN - 0.04, 0.026)
+    leg.SetMargin(0.055 / (x2 - x1))
     leg.AddEntry(frame.getHist("dat"), "Data (sideband)", "pe")
     for nm in envelope:
         leg.AddEntry(frame.getCurve(nm),
